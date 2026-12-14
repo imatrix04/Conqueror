@@ -5,6 +5,7 @@ import { Matrix } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
 import { blockingTrees, inRange, makeFencePath, snapToFence, type Construction, type Kind } from './game/constructions';
 import { makeRoadPath, roadAt, type RoadPoint } from './game/roads';
+import { fenceCost, STORAGE_COST } from './game/economy';
 import type { River } from './game/rivers';
 import { pathHitsStorage, ROAD_CLEARANCE, storageObstacle, storagePoints, footprint, distanceToFootprint } from './game/storage';
 import type { Tree } from './game/trees';
@@ -28,7 +29,9 @@ interface BuildOptions {
   range: RangeCircle;
   player(): { x: number; z: number };
   constructions(): readonly Construction[];
-  /** Les arbres encore debout : on ne construit pas dessus. */
+  /** Bois disponible : porté et entreposé. */
+  wood(): number;
+  /** Les arbres et les souches : on ne construit pas dessus. */
   trees(): readonly Tree[];
   build(kind: Kind, points: RoadPoint[]): void;
   erase(id: number): void;
@@ -42,13 +45,13 @@ export interface BuildMode {
   update(): void;
 }
 
-const OBSTACLE = 'Impossible : un arbre gêne la construction. Abats-le d’abord (B pour fermer, puis clic sur l’arbre).';
+const OBSTACLE = 'Impossible : un arbre ou une souche gêne. Coupe-le d’abord (B pour fermer, puis clic dessus).';
 const BUILDING = 'Impossible : un bâtiment gêne la construction.';
 
 const HINTS: Record<Tool, string> = {
   road: 'Maintiens le clic gauche et dessine la route. Clic droit pour annuler.',
-  fence: 'Maintiens le clic gauche et tire la clôture en ligne droite. Clic droit pour annuler.',
-  storage: 'Clique pour poser l’entrepôt. R pour le tourner.',
+  fence: 'Maintiens le clic gauche et tire la clôture (1 bois pour 2 travées). Clic droit pour annuler.',
+  storage: `Clique pour poser l’entrepôt (${STORAGE_COST} bois). R pour le tourner.`,
   erase: 'Clique sur une route, une clôture ou un entrepôt vide pour le supprimer.',
 };
 
@@ -103,9 +106,14 @@ export function createBuildMode(options: BuildOptions): BuildMode {
       ? 'trop loin du personnage'
       : storageObstacle(points, options.trees(), rivers, roads(), fences(), storages()) ??
         (distanceToFootprint(footprint(points), player().x, player().z) < 0.5 ? 'tu es sur l’emplacement' : null);
-    storageLayer.preview(points, problem !== null);
-    hint.textContent = problem ? `Impossible ici : ${problem}.` : HINTS.storage;
-    return { points, problem };
+    const missing = options.wood() < STORAGE_COST;
+    storageLayer.preview(points, missing || problem !== null);
+    hint.textContent = missing
+      ? `Pas assez de bois : il en faut ${STORAGE_COST}, tu en as ${options.wood()}.`
+      : problem
+        ? `Impossible ici : ${problem}.`
+        : HINTS.storage;
+    return { points, problem: missing ? 'pas assez de bois' : problem };
   };
   window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyR' || menu.hidden || tool !== 'storage') return;
@@ -141,11 +149,15 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   const blocked = (path: RoadPoint[]) => {
     if (tool !== 'road' && tool !== 'fence') return null;
     if (blockingTrees(tool, path, options.trees()).length > 0) return OBSTACLE;
+    if (tool === 'fence' && path.length > 0 && fenceCost(path) > options.wood()) {
+      return `Pas assez de bois : il en faut ${fenceCost(path)}, tu en as ${options.wood()}.`;
+    }
     return pathHitsStorage(path, storages(), tool === 'road' ? ROAD_CLEARANCE : 0.2) ? BUILDING : null;
   };
   const preview = (path: RoadPoint[]) => {
     const obstacle = blocked(path);
-    hint.textContent = obstacle ?? HINTS[tool];
+    const price = tool === 'fence' && path.length > 0 ? `Coût : ${fenceCost(path)} bois (tu en as ${options.wood()}).` : HINTS[tool];
+    hint.textContent = obstacle ?? price;
     (tool === 'fence' ? fenceLayer : roadLayer).preview(path, obstacle !== null);
   };
 
@@ -158,7 +170,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
       hint.textContent = 'Trop loin : rapproche ton personnage (cercle en pointillés).';
       return;
     }
-    hint.textContent = HINTS[tool];
+    if (tool !== 'storage') hint.textContent = HINTS[tool];
     if (tool === 'storage') {
       const { points, problem } = aim(point);
       if (problem) return;

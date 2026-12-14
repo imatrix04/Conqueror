@@ -6,11 +6,11 @@ import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
+import { FENCE_SECTION } from '../game/economy';
 import { resample, type Road, type RoadPoint } from '../game/roads';
 import type { Terrain } from '../game/terrain';
 import { facet, flatMaterial } from './lowpoly';
 
-const POST_SPACING = 1.6;
 const POST_HEIGHT = 1.05;
 const RAIL_HEIGHTS = [0.45, 0.82];
 
@@ -46,7 +46,7 @@ export function createFenceLayer(scene: Scene, terrain: Terrain, shadows: Shadow
       Matrix.Compose(size, rotation, position).toArray(matrices, matrices.length);
     };
     for (const path of paths) {
-      const posts = resample(path, POST_SPACING).map(([x, z]) => new Vector3(x, terrain.heightAt(x, z), z));
+      const posts = resample(path, FENCE_SECTION).map(([x, z]) => new Vector3(x, terrain.heightAt(x, z), z));
       posts.forEach((post, i) => {
         add(new Vector3(0.18, POST_HEIGHT, 0.18), post.add(new Vector3(0, POST_HEIGHT / 2 - 0.05, 0)));
         const next = posts[i + 1];

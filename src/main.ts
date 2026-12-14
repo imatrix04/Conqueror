@@ -10,11 +10,13 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import { movePlayer, type PlayerState } from './game/movement';
 import type { Construction, Kind } from './game/constructions';
+import { buildCost, pay, type Payment } from './game/economy';
 import { applyRoads, type RoadPoint } from './game/roads';
 import type { Tree } from './game/trees';
+import { createCameraControl, relativeToCamera } from './camera';
 import { createActions } from './chop';
 import { padOf } from './game/storage';
-import { LOGS_PER_TREE } from './game/wood';
+import { LOGS_PER_TREE, REGROW_SECONDS, WOOD_PER_STUMP } from './game/wood';
 import { createStorageLayer } from './render/storage';
 import { createWorld } from './game/world';
 import { createBuildMode } from './build';
@@ -45,7 +47,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
   scene.fogMode = Scene.FOGMODE_LINEAR;
   scene.fogColor = Color3.FromHexString(SKY);
 
-  // Vue de dessus inclinée ; seule la molette agit sur la caméra.
+  // Vue de dessus inclinée : la molette zoome, clic molette maintenu oriente (voir camera.ts).
   const camera = new ArcRotateCamera('camera', -Math.PI / 2, 0.9, 14, Vector3.Zero(), scene);
   camera.lowerRadiusLimit = 8;
   camera.upperRadiusLimit = 35;
@@ -96,6 +98,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     roster.hidden = false;
   };
   const readInput = createKeyboardInput();
+  const view = createCameraControl(camera, terrain.heightAt);
 
   // Constructions : les routes aplanissent le terrain, les clôtures barrent le passage.
   const roadLayer = createRoadLayer(scene, terrain);
@@ -106,6 +109,13 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const felled = new Set<number>();
   /** Arbres abattus dont les bûches ont été ramassées. */
   const taken = new Set<number>();
+  /** Arbres dont la souche a été arrachée. */
+  const uprooted = new Set<number>();
+  /** En solo : temps restant avant la repousse de chaque arbre abattu. */
+  const regrowing = new Map<number, number>();
+  /** Arbres et souches : on ne construit pas dessus. */
+  let obstacles = world.trees;
+  const wood = () => storages.reduce((sum, s) => sum + (s.stock ?? 0), carried);
   const storageLayer = createStorageLayer(scene, terrain, shadows);
   let storages: Construction[] = [];
   let carried = 0;
@@ -121,12 +131,13 @@ function startGame({ name, seed, connection, invite }: Session): void {
   /** Après un arbre abattu ou des travaux : arbres, souches et bûches. */
   const refreshTrees = () => {
     standingTrees = world.trees.filter((_, index) => !felled.has(index));
+    obstacles = world.trees.filter((_, index) => !felled.has(index) || !uprooted.has(index));
     map.forest.reshape(
       (index) => felled.has(index),
       (tree) => terrain.heightAt(tree.x, tree.z),
     );
     logLayer.show(
-      [...felled].flatMap((index) => (world.trees[index] ? [{ tree: world.trees[index], index, logs: !taken.has(index) }] : [])),
+      [...felled].flatMap((index) => (world.trees[index] ? [{ tree: world.trees[index], index, logs: !taken.has(index), stump: !uprooted.has(index) }] : [])),
     );
   };
   const setConstructions = (next: Construction[]) => {
@@ -152,6 +163,29 @@ function startGame({ name, seed, connection, invite }: Session): void {
     taken.add(index);
     if (byMe) carried += LOGS_PER_TREE;
     refreshTrees();
+    showWood();
+  };
+  /** Arrache une souche : l'arbre ne repoussera pas. */
+  const uprootStump = (index: number, byMe: boolean) => {
+    uprooted.add(index);
+    regrowing.delete(index);
+    if (byMe) carried += WOOD_PER_STUMP;
+    refreshTrees();
+    showWood();
+  };
+  const regrow = (index: number) => {
+    felled.delete(index);
+    taken.delete(index);
+    regrowing.delete(index);
+    refreshTrees();
+  };
+  /** Applique un paiement : le nôtre ou celui d'un autre joueur. */
+  const spend = (payment: Payment, byMe: boolean) => {
+    if (byMe) carried = payment.carried;
+    const stocks = new Map(payment.stocks);
+    constructions = constructions.map((c) => (stocks.has(c.id) ? { ...c, stock: stocks.get(c.id) } : c));
+    storages = constructions.filter((c) => c.kind === 'storage');
+    storageLayer.show(storages.map((s) => ({ id: s.id, points: s.points, stock: s.stock ?? 0 })));
     showWood();
   };
   const setStock = (storage: number, stock: number, byMe: boolean) => {
@@ -187,10 +221,16 @@ function startGame({ name, seed, connection, invite }: Session): void {
     range: createRangeCircle(scene, terrain),
     player: () => player,
     constructions: () => constructions,
-    trees: () => standingTrees,
+    trees: () => obstacles,
+    wood,
     // En réseau, le serveur fait foi : la construction s'affiche quand il la renvoie.
     build: (kind: Kind, points: RoadPoint[]) => {
-      if (!connection) return add({ id: ++localId, kind, points });
+      if (!connection) {
+        const payment = pay(buildCost(kind, points), carried, storages);
+        if (!payment) return;
+        spend(payment, true);
+        return add({ id: ++localId, kind, points });
+      }
       // La portée est vérifiée à partir de la dernière position envoyée.
       connection.send({ type: 'state', ...player, walking: false });
       connection.send({ type: 'build', kind, points });
@@ -206,6 +246,13 @@ function startGame({ name, seed, connection, invite }: Session): void {
     trees: world.trees,
     standing: (index) => !felled.has(index),
     hasLogs: (index) => felled.has(index) && !taken.has(index),
+    hasStump: (index) => felled.has(index) && !uprooted.has(index),
+    uproot: (index) => {
+      if (!connection) return uprootStump(index, true);
+      const { x, z } = world.trees[index];
+      connection.send({ type: 'state', ...player, walking: false });
+      connection.send({ type: 'uproot', tree: index, x, z });
+    },
     storages: () => storages,
     carried: () => carried,
     take: (index) => {
@@ -230,7 +277,10 @@ function startGame({ name, seed, connection, invite }: Session): void {
     },
     shake: (index) => map.forest.shake(index),
     fell: (index) => {
-      if (!connection) return fellTree(index);
+      if (!connection) {
+        regrowing.set(index, REGROW_SECONDS);
+        return fellTree(index);
+      }
       const { x, z } = world.trees[index];
       connection.send({ type: 'state', ...player, walking: false });
       connection.send({ type: 'fell', tree: index, x, z });
@@ -241,6 +291,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     connection.welcome.players.forEach(others.add);
     connection.welcome.felled.forEach((index) => felled.add(index));
     connection.welcome.taken.forEach((index) => taken.add(index));
+    connection.welcome.uprooted.forEach((index) => uprooted.add(index));
     setConstructions(connection.welcome.constructions);
     connection.send({ type: 'state', ...player, walking: false });
     connection.listen(
@@ -252,6 +303,9 @@ function startGame({ name, seed, connection, invite }: Session): void {
         else if (message.type === 'erase') remove(message.id);
         else if (message.type === 'felled') fellTree(message.tree);
         else if (message.type === 'taken') takeLogs(message.tree, message.player === id);
+        else if (message.type === 'uprooted') uprootStump(message.tree, message.player === id);
+        else if (message.type === 'regrown') regrow(message.tree);
+        else if (message.type === 'spent') spend(message, message.player === id);
         else if (message.type === 'stored') setStock(message.id, message.stock, message.player === id);
         if (message.type === 'join' || message.type === 'leave') showRoster();
       },
@@ -267,7 +321,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     // Plafonné pour éviter un bond après une mise en veille de la fenêtre.
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     // On reste immobile le temps de tracer : la zone de construction ne bouge pas.
-    const input = buildMode.drawing() ? { x: 0, z: 0 } : readInput();
+    const input = relativeToCamera(buildMode.drawing() ? { x: 0, z: 0 } : readInput(), camera.alpha);
     player = movePlayer(player, input, dt, { rivers: world.rivers, trees: standingTrees, fences, storages });
     const ground = terrain.heightAt(player.x, player.z);
     const walking = input.x !== 0 || input.z !== 0;
@@ -281,9 +335,14 @@ function startGame({ name, seed, connection, invite }: Session): void {
     // La caméra suit le relief avec un peu d'inertie.
     camera.target.set(player.x, camera.target.y + (ground + 1 - camera.target.y) * Math.min(1, dt * 6), player.z);
     sun.position.copyFrom(sun.direction).scaleInPlace(-70).addInPlace(camera.target);
+    view.update();
     map.forest.update(camera.position, camera.target, dt);
     buildMode.update();
     actions.update(dt);
+    for (const [index, left] of regrowing) {
+      if (left > dt) regrowing.set(index, left - dt);
+      else regrow(index);
+    }
     // Le brouillard recule avec le zoom : le personnage reste toujours net.
     scene.fogStart = camera.radius + 14;
     scene.fogEnd = camera.radius + 58;

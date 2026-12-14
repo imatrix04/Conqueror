@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
 /** À changer quand les messages ou la génération du monde changent : voir src/net/protocol.ts. */
-const PROTOCOL = 5;
+const PROTOCOL = 6;
 const DEFAULT_PORT = 7777;
 const MAX_PLAYERS = 12;
 const MAX_NAME = 16;
@@ -18,6 +18,13 @@ const KINDS = ['road', 'fence', 'storage'];
 /** Doivent suivre CARRY_MAX et LOGS_PER_TREE (src/game/wood.ts). */
 const CARRY_MAX = 9;
 const LOGS_PER_TREE = 3;
+const WOOD_PER_STUMP = 1;
+/** Doit suivre REGROW_SECONDS (src/game/wood.ts). */
+const REGROW_SECONDS = 180;
+/** Doivent suivre src/game/economy.ts. */
+const FENCE_SECTION = 1.6;
+const SECTIONS_PER_WOOD = 2;
+const STORAGE_COST = 6;
 /** Distance du centre d'un entrepôt à laquelle on peut y déposer du bois, marge comprise. */
 const STORE_REACH = 7;
 /** Doit suivre CHOP_REACH (src/game/wood.ts), avec une marge pour le décalage réseau. */
@@ -80,6 +87,14 @@ function validRoad(points) {
 /** Vrai si le point est assez près du joueur pour qu'il puisse y travailler. */
 const reaches = (player, [x, z]) => player.state !== null && Math.hypot(x - player.state.x, z - player.state.z) <= REACH;
 
+function fenceCost(points) {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  const full = Math.floor(length / FENCE_SECTION);
+  const sections = Math.max(1, full + (length - full * FENCE_SECTION > FENCE_SECTION / 4 ? 1 : 0));
+  return Math.ceil(sections / SECTIONS_PER_WOOD);
+}
+
 /** Adresses IPv4 de la machine, les plus probables d'un réseau domestique d'abord. */
 function localAddresses() {
   const rank = (address) => (address.startsWith('192.168.') ? 0 : address.startsWith('10.') ? 1 : 2);
@@ -90,7 +105,7 @@ function localAddresses() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function startServer({ seed, root, port = DEFAULT_PORT }) {
+function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS }) {
   const server = http.createServer(serveFiles(path.resolve(root)));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192 });
   /** socket -> joueur, pour ceux qui ont donné leur nom. */
@@ -103,6 +118,10 @@ function startServer({ seed, root, port = DEFAULT_PORT }) {
   const felled = new Set();
   /** Arbres dont les bûches ont été ramassées. */
   const taken = new Set();
+  /** Arbres dont la souche a été arrachée. */
+  const uprooted = new Set();
+  /** Arbre abattu -> minuterie de sa repousse. */
+  const regrowing = new Map();
   /** id de joueur -> bois porté (perdu s\'il quitte la partie). */
   const carried = new Map();
 
@@ -132,7 +151,7 @@ function startServer({ seed, root, port = DEFAULT_PORT }) {
       const others = [...players.values()];
       const joined = { id: nextId++, name: uniqueName(message.name, others.map((p) => p.name)), state: null };
       players.set(socket, joined);
-      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: [...constructions.values()], felled: [...felled], taken: [...taken] });
+      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: [...constructions.values()], felled: [...felled], taken: [...taken], uprooted: [...uprooted] });
       broadcast({ type: 'join', player: joined }, socket);
     } else if (message?.type === 'state' && player) {
       const { x, z, heading, walking } = message;
@@ -143,6 +162,24 @@ function startServer({ seed, root, port = DEFAULT_PORT }) {
       const { kind, points } = message;
       if (constructions.size >= MAX_CONSTRUCTIONS || !KINDS.includes(kind) || !validRoad(points)) return;
       if (!points.every((point) => reaches(player, point))) return;
+      if (kind !== 'road') {
+        // Payée avec le bois porté, puis avec les entrepôts.
+        const cost = kind === 'fence' ? fenceCost(points) : STORAGE_COST;
+        const load = carried.get(player.id) ?? 0;
+        const storages = [...constructions.values()].filter((c) => c.kind === 'storage');
+        if (cost > storages.reduce((sum, s) => sum + s.stock, load)) return;
+        let due = Math.max(0, cost - load);
+        const stocks = [];
+        for (const storage of storages) {
+          const used = Math.min(storage.stock, due);
+          if (used === 0) continue;
+          due -= used;
+          storage.stock -= used;
+          stocks.push([storage.id, storage.stock]);
+        }
+        carried.set(player.id, Math.max(0, load - cost));
+        broadcast({ type: 'spent', player: player.id, carried: carried.get(player.id), stocks });
+      }
       const construction = { id: nextConstructionId++, kind, points };
       if (kind === 'storage') construction.stock = 0;
       constructions.set(construction.id, construction);
@@ -154,6 +191,23 @@ function startServer({ seed, root, port = DEFAULT_PORT }) {
       if (!(Math.hypot(x - player.state.x, z - player.state.z) <= CHOP_REACH)) return;
       felled.add(tree);
       broadcast({ type: 'felled', tree });
+      const regrow = () => {
+        felled.delete(tree);
+        taken.delete(tree);
+        regrowing.delete(tree);
+        broadcast({ type: 'regrown', tree });
+      };
+      regrowing.set(tree, setTimeout(regrow, regrowSeconds * 1000));
+    } else if (message?.type === 'uproot' && player) {
+      const { tree, x, z } = message;
+      const load = carried.get(player.id) ?? 0;
+      if (!felled.has(tree) || uprooted.has(tree) || load + WOOD_PER_STUMP > CARRY_MAX || !player.state) return;
+      if (!(Math.hypot(x - player.state.x, z - player.state.z) <= CHOP_REACH)) return;
+      uprooted.add(tree);
+      clearTimeout(regrowing.get(tree));
+      regrowing.delete(tree);
+      carried.set(player.id, load + WOOD_PER_STUMP);
+      broadcast({ type: 'uprooted', tree, player: player.id });
     } else if (message?.type === 'take' && player) {
       const { tree, x, z } = message;
       const load = carried.get(player.id) ?? 0;
@@ -212,6 +266,7 @@ function startServer({ seed, root, port = DEFAULT_PORT }) {
   const close = () =>
     new Promise((resolve) => {
       clearInterval(heartbeat);
+      for (const timer of regrowing.values()) clearTimeout(timer);
       for (const socket of sockets.clients) socket.terminate();
       server.close(() => resolve());
       server.closeAllConnections();

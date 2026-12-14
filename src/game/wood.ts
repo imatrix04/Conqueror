@@ -7,6 +7,11 @@ export const HITS_TO_FELL = 4;
 /** Bois porté au maximum. Voir aussi electron/server.cjs. */
 export const CARRY_MAX = 9;
 export const LOGS_PER_TREE = 3;
+/** Coups de hache pour arracher une souche, et le bois qu'elle donne. */
+export const HITS_TO_UPROOT = 2;
+export const WOOD_PER_STUMP = 1;
+/** Temps avant qu'une souche laissée en place redonne un arbre. Voir aussi electron/server.cjs. */
+export const REGROW_SECONDS = 180;
 
 export interface Log {
   x: number;

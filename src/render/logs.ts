@@ -14,7 +14,7 @@ const LOG_DIAMETER = 0.36;
 
 export interface LogLayer {
   /** Souches et bûches des arbres abattus. */
-  show(felled: readonly { tree: Tree; index: number; logs: boolean }[]): void;
+  show(felled: readonly { tree: Tree; index: number; logs: boolean; stump: boolean }[]): void;
 }
 
 export function createLogLayer(scene: Scene, terrain: Terrain, shadows: ShadowGenerator): LogLayer {
@@ -47,11 +47,13 @@ export function createLogLayer(scene: Scene, terrain: Terrain, shadows: ShadowGe
         Matrix.Compose(size, rotation, position).toArray(list, list.length);
       const upright = Quaternion.Identity();
 
-      for (const { tree, index, logs } of felled) {
+      for (const { tree, index, logs, stump: rooted } of felled) {
         const ground = terrain.heightAt(tree.x, tree.z);
-        add(stumps, Vector3.One().scale(tree.scale), upright, new Vector3(tree.x, ground + 0.12, tree.z));
-        const top = 0.12 + 0.2 * tree.scale;
-        add(cuts, new Vector3(0.44 * tree.scale, 1, 0.44 * tree.scale), upright, new Vector3(tree.x, ground + top, tree.z));
+        if (rooted) {
+          add(stumps, Vector3.One().scale(tree.scale), upright, new Vector3(tree.x, ground + 0.12, tree.z));
+          const top = 0.12 + 0.2 * tree.scale;
+          add(cuts, new Vector3(0.44 * tree.scale, 1, 0.44 * tree.scale), upright, new Vector3(tree.x, ground + top, tree.z));
+        }
 
         for (const log of logs ? logsOf(tree, index) : []) {
           // Couchée : l'axe du cylindre passe à l'horizontale, selon l'angle du tas.

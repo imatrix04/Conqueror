@@ -9,7 +9,7 @@ const { startServer, PROTOCOL: SERVER_PROTOCOL } = createRequire(import.meta.url
 
 let server: { port: number; close(): Promise<void> };
 beforeAll(async () => {
-  server = await startServer({ seed: 42, root: '.', port: 0 });
+  server = await startServer({ seed: 42, root: '.', port: 0, regrowSeconds: 0.4 });
 });
 afterAll(() => server.close());
 
@@ -55,7 +55,7 @@ describe('serveur de partie', () => {
     dan.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
     eve.connection.send({ type: 'state', x: 60, z: 60, heading: 0, walking: false });
     // Eve est trop loin : ni construction ni effacement.
-    eve.connection.send({ type: 'build', kind: 'fence', points });
+    eve.connection.send({ type: 'build', kind: 'road', points });
     dan.connection.send({ type: 'build', kind: 'road', points });
     await until(() => [dan, eve].every((p) => p.received.some((m) => m.type === 'built')));
 
@@ -84,9 +84,14 @@ describe('serveur de partie', () => {
     const id = kim.connection.welcome.id;
     kim.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
     kim.connection.send({ type: 'take', tree: 20, x: 1, z: 0 }); // pas encore abattu
-    kim.connection.send({ type: 'fell', tree: 20, x: 1, z: 0 });
-    kim.connection.send({ type: 'take', tree: 20, x: 1, z: 0 });
-    kim.connection.send({ type: 'build', kind: 'storage', points: [[3, 0], [3, -1]] });
+    const storageAt = (x: number) => ({ type: 'build' as const, kind: 'storage' as const, points: [[x, 0], [x, -1]] as [number, number][] });
+    kim.connection.send(storageAt(-3)); // sans bois : refusé
+    // Trois arbres, soit 9 bois : 6 pour l'entrepôt, 3 à y déposer.
+    for (const tree of [20, 21, 22]) {
+      kim.connection.send({ type: 'fell', tree, x: 1, z: 0 });
+      kim.connection.send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    kim.connection.send(storageAt(3));
     await until(() => kim.received.some((m) => m.type === 'built' && m.construction.kind === 'storage'));
     const built = kim.received.find((m) => m.type === 'built' && m.construction.kind === 'storage');
     const storage = built?.type === 'built' ? built.construction.id : 0;
@@ -96,9 +101,27 @@ describe('serveur de partie', () => {
     kim.connection.send({ type: 'erase', id: storage }); // plein : refusé
 
     const late = await join('Lou');
-    expect(late.connection.welcome.taken).toContain(20);
     expect(late.connection.welcome.constructions.find((c) => c.id === storage)?.stock).toBe(3);
-    expect(kim.received.filter((m) => m.type === 'taken')).toHaveLength(1);
+    expect(kim.received.filter((m) => m.type === 'taken')).toHaveLength(3);
+    expect(kim.received.filter((m) => m.type === 'built' && m.construction.kind === 'storage')).toHaveLength(1);
+    expect(kim.received).toContainEqual({ type: 'spent', player: id, carried: 3, stocks: [] });
+  });
+
+  it('fait payer les clôtures et repousser les arbres dont la souche reste', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0, regrowSeconds: 0.4 });
+    const max = await join('Max');
+    const id = max.connection.welcome.id;
+    const send = max.connection.send;
+    send({ type: 'state', x: 30, z: 30, heading: 0, walking: false });
+    const fence: [number, number][] = [[30, 30], [33, 30]];
+    send({ type: 'build', kind: 'fence', points: fence }); // sans bois en poche ni en stock à proximité
+    for (const tree of [40, 41]) send({ type: 'fell', tree, x: 31, z: 30 });
+    send({ type: 'uproot', tree: 40, x: 31, z: 30 });
+    await until(() => max.received.some((m) => m.type === 'uprooted' && m.tree === 40 && m.player === id));
+    await until(() => max.received.some((m) => m.type === 'regrown' && m.tree === 41));
+    expect(max.received.some((m) => m.type === 'regrown' && m.tree === 40)).toBe(false);
+    expect((await join('Nia')).connection.welcome.uprooted).toContain(40);
   });
 
   it('ne sert aucun fichier hors du dossier du jeu', async () => {
