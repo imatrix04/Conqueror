@@ -18,12 +18,15 @@ import {
 import { applyTriangles, flatMaterial } from './lowpoly';
 
 const CELL = 1;
+/** L'eau est découpée en tuiles : seules celles proches du joueur sont animées. */
+const TILE = 40;
+const ANIMATED_RANGE = 70;
 const REACH = RIVER_HALF_WIDTH + 1.2;
 const FOAM_PER_RIVER = 320;
 const WATER_SHADES = ['#2f86b8', '#3796c6', '#45a6d2', '#62bbdd'].map((h) => Color3.FromHexString(h));
 
 export interface Water {
-  update(dt: number): void;
+  update(dt: number, focus: { x: number; z: number }): void;
 }
 
 interface WaterVertex {
@@ -38,9 +41,9 @@ export function createWater(scene: Scene, rivers: readonly River[]): Water {
   const foams = rivers.map((river, i) => createFoam(scene, river, i));
   let time = 0;
   return {
-    update(dt) {
+    update(dt, focus) {
       time += dt;
-      surface(time);
+      surface(time, focus);
       for (const foam of foams) foam(time);
     },
   };
@@ -50,7 +53,10 @@ export function createWater(scene: Scene, rivers: readonly River[]): Water {
  * Une seule surface pour toutes les rivières : les cases d'une grille proches
  * d'un tracé. Les croisements ne superposent donc jamais deux couches d'eau.
  */
-function createSurface(scene: Scene, rivers: readonly River[]): (time: number) => void {
+function createSurface(
+  scene: Scene,
+  rivers: readonly River[],
+): (time: number, focus: { x: number; z: number }) => void {
   // La surface couvre aussi le décor autour de la carte.
   const size = MAP_SIZE + MARGIN * 2;
   const cells = Math.round(size / CELL);
@@ -71,7 +77,7 @@ function createSurface(scene: Scene, rivers: readonly River[]): (time: number) =
     return found;
   };
 
-  const grid: WaterVertex[] = [];
+  const tiles = new Map<string, WaterVertex[]>();
   for (let row = 0; row < cells; row++) {
     for (let column = 0; column < cells; column++) {
       const x = (column + 0.5) * CELL - size / 2;
@@ -81,7 +87,10 @@ function createSurface(scene: Scene, rivers: readonly River[]): (time: number) =
       const b = vertex(column + 1, row);
       const c = vertex(column + 1, row + 1);
       const d = vertex(column, row + 1);
-      grid.push(a, b, c, a, c, d);
+      const key = `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`;
+      let tile = tiles.get(key);
+      if (!tile) tiles.set(key, (tile = []));
+      tile.push(a, b, c, a, c, d);
     }
   }
 
@@ -96,44 +105,55 @@ function createSurface(scene: Scene, rivers: readonly River[]): (time: number) =
     return total > 0 ? sum / total : 0;
   };
 
-  const positions = new Array<number>(grid.length * 3);
-  const colors = new Array<number>(grid.length * 4);
-  const normals: number[] = [];
-  const indices = grid.map((_, i) => i);
-  const animate = (time: number) => {
-    grid.forEach((point, i) => {
-      positions[i * 3] = point.x;
-      positions[i * 3 + 1] =
-        WATER_LEVEL + flowWave(point, time, 1.7, 0) * 0.06 + flowWave(point, time, 0.9, 2) * 0.045;
-      positions[i * 3 + 2] = point.z;
-    });
-    for (let i = 0; i < grid.length; i += 3) {
-      const wave = (flowWave(grid[i], time, 0.8, 2) + flowWave(grid[i + 1], time, 0.8, 2) + flowWave(grid[i + 2], time, 0.8, 2)) / 3;
-      const index = Math.max(0, Math.min(Math.floor((wave + 1) * 2), WATER_SHADES.length - 1));
-      const shade = WATER_SHADES[index];
-      for (let k = i; k < i + 3; k++) {
-        colors[k * 4] = shade.r;
-        colors[k * 4 + 1] = shade.g;
-        colors[k * 4 + 2] = shade.b;
-        colors[k * 4 + 3] = 1;
-      }
-    }
-  };
-
-  animate(0);
-  const mesh = new Mesh('water', scene);
-  applyTriangles(mesh, positions, undefined, colors, true);
   const material = flatMaterial(scene, 'water', '#ffffff');
   material.alpha = 0.78;
   material.emissiveColor = new Color3(0.04, 0.08, 0.1);
-  mesh.material = material;
 
-  return (time) => {
-    animate(time);
-    VertexData.ComputeNormals(positions, indices, normals);
-    mesh.updateVerticesData(VertexBuffer.PositionKind, positions);
-    mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
-    mesh.updateVerticesData(VertexBuffer.ColorKind, colors);
+  const meshes = [...tiles].map(([key, grid]) => {
+    const positions = new Array<number>(grid.length * 3);
+    const colors = new Array<number>(grid.length * 4);
+    const normals: number[] = [];
+    const indices = grid.map((_, i) => i);
+    const animate = (time: number) => {
+      grid.forEach((point, i) => {
+        positions[i * 3] = point.x;
+        positions[i * 3 + 1] =
+          WATER_LEVEL + flowWave(point, time, 1.7, 0) * 0.06 + flowWave(point, time, 0.9, 2) * 0.045;
+        positions[i * 3 + 2] = point.z;
+      });
+      for (let i = 0; i < grid.length; i += 3) {
+        let wave = 0;
+        for (let k = i; k < i + 3; k++) wave += flowWave(grid[k], time, 0.8, 2) / 3;
+        const index = Math.max(0, Math.min(Math.floor((wave + 1) * 2), WATER_SHADES.length - 1));
+        const shade = WATER_SHADES[index];
+        for (let k = i; k < i + 3; k++) {
+          colors[k * 4] = shade.r;
+          colors[k * 4 + 1] = shade.g;
+          colors[k * 4 + 2] = shade.b;
+          colors[k * 4 + 3] = 1;
+        }
+      }
+    };
+
+    animate(0);
+    const mesh = new Mesh(`water ${key}`, scene);
+    applyTriangles(mesh, positions, undefined, colors, true);
+    mesh.material = material;
+    const [column, row] = key.split(',').map(Number);
+    const center = { x: (column + 0.5) * TILE, z: (row + 0.5) * TILE };
+
+    return (time: number, focus: { x: number; z: number }) => {
+      if (Math.hypot(center.x - focus.x, center.z - focus.z) > ANIMATED_RANGE) return;
+      animate(time);
+      VertexData.ComputeNormals(positions, indices, normals);
+      mesh.updateVerticesData(VertexBuffer.PositionKind, positions);
+      mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
+      mesh.updateVerticesData(VertexBuffer.ColorKind, colors);
+    };
+  });
+
+  return (time, focus) => {
+    for (const update of meshes) update(time, focus);
   };
 }
 

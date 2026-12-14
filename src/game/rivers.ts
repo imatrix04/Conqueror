@@ -7,7 +7,6 @@ export const MAX_RIVERS = 3;
 
 /** Longueur d'un segment du tracé. */
 const STEP = 0.8;
-const BLOCK = 16;
 /** Rayon des virages : plus petit, ils seraient plus secs. */
 const TURN_RADIUS = 5;
 /** Le tracé commence et finit un peu hors de la carte. */
@@ -109,28 +108,58 @@ export function generateRivers(seed: number): River[] {
   return rivers.map(extend);
 }
 
-/** Le point du tracé le plus proche de (x, z). */
-export function sampleRiver({ points }: River, x: number, z: number): RiverSample {
-  let best = Infinity;
-  let index = 0;
-  let ratio = 0;
-  for (let i = 0; i < points.length - 1; i++) {
-    if (i % BLOCK === 0) {
-      // Tous les points d'un bloc sont à moins de sa demi-longueur de son milieu.
-      const middle = points[Math.min(i + BLOCK / 2, points.length - 1)];
-      const reach = Math.sqrt(best) + (BLOCK / 2) * STEP;
-      if ((x - middle[0]) ** 2 + (z - middle[1]) ** 2 > reach * reach) {
-        i += BLOCK - 1;
-        continue;
+/**
+ * Au-delà de cette distance, une rivière n'a plus d'effet sur rien : on ne la
+ * calcule pas, ce qui rend la génération du monde bien plus rapide.
+ */
+export const RIVER_RANGE = 12;
+const BUCKET = 4;
+
+/** Pour chaque rivière : les segments à portée de chaque case d'une grille. */
+const grids = new WeakMap<River, Map<number, number[]>>();
+const bucketKey = (column: number, row: number) => column * 4096 + row;
+
+function gridOf(river: River): Map<number, number[]> {
+  let grid = grids.get(river);
+  if (grid) return grid;
+  grid = new Map();
+  const cell = (value: number) => Math.floor(value / BUCKET);
+  for (let i = 0; i < river.points.length - 1; i++) {
+    const [x, z] = river.points[i];
+    const reach = RIVER_RANGE + STEP;
+    for (let column = cell(x - reach); column <= cell(x + reach); column++) {
+      for (let row = cell(z - reach); row <= cell(z + reach); row++) {
+        const key = bucketKey(column, row);
+        const list = grid.get(key);
+        if (list) list.push(i);
+        else grid.set(key, [i]);
       }
     }
+  }
+  grids.set(river, grid);
+  return grid;
+}
+
+/** Le point du tracé le plus proche de (x, z) ; distance infinie hors de portée. */
+export function sampleRiver(river: River, x: number, z: number): RiverSample {
+  const { points } = river;
+  const candidates = gridOf(river).get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET))) ?? [];
+  let best = RIVER_RANGE * RIVER_RANGE;
+  let index = -1;
+  let ratio = 0;
+  for (const i of candidates) {
     const [ax, az] = points[i];
     const dx = points[i + 1][0] - ax;
     const dz = points[i + 1][1] - az;
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (STEP * STEP)));
     const squared = (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2;
-    if (squared < best) [best, index, ratio] = [squared, i, t];
+    if (squared < best) {
+      best = squared;
+      index = i;
+      ratio = t;
+    }
   }
+  if (index < 0) return { distance: Infinity, along: 0, across: 0, tangent: [1, 0] };
   const [ax, az] = points[index];
   const tangent: [number, number] = [(points[index + 1][0] - ax) / STEP, (points[index + 1][1] - az) / STEP];
   return {
@@ -157,7 +186,9 @@ export function riverPoint({ points }: River, along: number, across = 0): [x: nu
 }
 
 export function riverDistance(rivers: readonly River[], x: number, z: number): number {
-  return Math.min(Infinity, ...rivers.map((river) => sampleRiver(river, x, z).distance));
+  let nearest = Infinity;
+  for (const river of rivers) nearest = Math.min(nearest, sampleRiver(river, x, z).distance);
+  return nearest;
 }
 
 /** Vitesse du courant en (x, z), ou `undefined` au sec. Les courants se mêlent aux croisements. */

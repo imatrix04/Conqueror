@@ -12,10 +12,11 @@ import { facet, flatMaterial } from './lowpoly';
 export interface Character {
   root: TransformNode;
   update(state: PlayerState, groundHeight: number, walking: boolean, dt: number): void;
+  dispose(): void;
 }
 
 /** Un villageois : chemise de lin, gilet, besace en bandoulière. */
-export function createCharacter(scene: Scene, shadows: ShadowGenerator): Character {
+export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColor = '#5f7048'): Character {
   // Un peu de lumière propre : sans elle, les facettes tournées vers le bas sont presque noires.
   const material = (name: string, hex: string) => {
     const result = flatMaterial(scene, name, hex);
@@ -27,7 +28,7 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator): Charact
   const hair = material('hair', '#5a3a22');
   const eyes = material('eyes', '#2b2430');
   const shirt = material('shirt', '#e6dcc3');
-  const vest = material('vest', '#5f7048');
+  const vest = material('vest', vestColor);
   const pants = material('pants', '#6b5a48');
   const leather = material('leather', '#7a4b2a');
   const shoes = material('shoes', '#3f2c20');
@@ -138,6 +139,7 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator): Charact
   let blend = 0;
   return {
     root,
+    dispose: () => root.dispose(false, true),
     update(state, groundHeight, walking, dt) {
       stride = walking ? stride + dt * 11 : stride;
       idle += dt;
