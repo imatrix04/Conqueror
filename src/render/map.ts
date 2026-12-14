@@ -4,28 +4,30 @@ import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { riverDistance, RIVER_HALF_WIDTH, WATER_LEVEL } from '../game/river';
-import type { Terrain } from '../game/terrain';
-import { MAP_SIZE, seededRandom, type Tree } from '../game/world';
+import { MAP_SIZE, MARGIN, seededRandom } from '../game/core';
+import { riverDistance, RIVER_HALF_WIDTH, WATER_LEVEL, type River } from '../game/rivers';
+import type { Terrain, Triangle } from '../game/terrain';
+import type { World } from '../game/world';
 import { applyTriangles, flatMaterial } from './lowpoly';
-import { createTrees } from './trees';
+import { createTrees, type Forest, type PlantedTree } from './trees';
 
-const TUFT_COUNT = 2600;
+const TUFT_COUNT = 10400;
+const DECOR_TREES = 1500;
 const GROUND_SHADES = ['#548a3a', '#619a40', '#6fa846', '#7cb44d', '#90bd55'].map((h) => Color3.FromHexString(h));
 const SAND_SHADE = Color3.FromHexString('#cdb574');
 const RIVER_BED_SHADE = Color3.FromHexString('#8c7a55');
 const TUFT_SHADES = ['#5f9a3c', '#74ad45', '#8abd4f'].map((h) => Color3.FromHexString(h));
 
 /** Sol facetté : sable près de l'eau, vert sombre dans les creux, clair sur les hauteurs. */
-function createGround(scene: Scene, terrain: Terrain, random: () => number): void {
+function createGround(scene: Scene, triangles: readonly Triangle[], rivers: readonly River[], random: () => number): void {
   const positions: number[] = [];
   const colors: number[] = [];
-  for (const triangle of terrain.triangles) {
+  for (const triangle of triangles) {
     const x = (triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3;
     const y = (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3;
     const z = (triangle[0][2] + triangle[1][2] + triangle[2][2]) / 3;
     let shade: Color3;
-    if (riverDistance(x, z) < RIVER_HALF_WIDTH + 1 && y < -0.1) {
+    if (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH + 1 && y < -0.1) {
       shade = y < WATER_LEVEL - 0.35 ? RIVER_BED_SHADE : SAND_SHADE;
     } else {
       const level = (y + 1.5) / 4 + (random() - 0.5) * 0.18;
@@ -45,7 +47,7 @@ function createGround(scene: Scene, terrain: Terrain, random: () => number): voi
 }
 
 /** Touffes d'herbe : un seul modèle de brins, dessiné des milliers de fois. */
-function createGrass(scene: Scene, terrain: Terrain, random: () => number): void {
+function createGrass(scene: Scene, terrain: Terrain, rivers: readonly River[], random: () => number): void {
   const positions: number[] = [];
   const blades = 5;
   for (let i = 0; i < blades; i++) {
@@ -76,7 +78,7 @@ function createGrass(scene: Scene, terrain: Terrain, random: () => number): void
     do {
       x = (random() - 0.5) * (MAP_SIZE - 1);
       z = (random() - 0.5) * (MAP_SIZE - 1);
-    } while (riverDistance(x, z) < RIVER_HALF_WIDTH + 0.8);
+    } while (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH + 0.8);
     const scale = 0.7 + random() * 0.8;
     Matrix.Compose(
       new Vector3(scale, scale, scale),
@@ -90,14 +92,28 @@ function createGrass(scene: Scene, terrain: Terrain, random: () => number): void
   tuft.thinInstanceSetBuffer('color', colors, 4, true);
 }
 
-export function createMap(
-  scene: Scene,
-  terrain: Terrain,
-  trees: readonly Tree[],
-  shadows: ShadowGenerator,
-): void {
-  const random = seededRandom(7);
-  createGround(scene, terrain, random);
-  createGrass(scene, terrain, random);
-  createTrees(scene, trees, terrain, shadows);
+/** Forêt dense autour de la carte, pour masquer son bord. */
+function plantDecor(terrain: Terrain, rivers: readonly River[], random: () => number): PlantedTree[] {
+  const half = MAP_SIZE / 2;
+  const reach = half + MARGIN - 4;
+  const trees: PlantedTree[] = [];
+  while (trees.length < DECOR_TREES) {
+    const x = (random() * 2 - 1) * reach;
+    const z = (random() * 2 - 1) * reach;
+    if (Math.max(Math.abs(x), Math.abs(z)) < half + 1) continue;
+    if (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH + 2) continue;
+    if (trees.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 6)) continue;
+    // Enfoncés davantage : le sol du décor est moins précis que sa forme théorique.
+    trees.push({ x, z, scale: 0.9 + random() * 0.8, y: terrain.shape(x, z) - 0.5, decor: true });
+  }
+  return trees;
+}
+
+export function createMap(scene: Scene, { seed, terrain, rivers, trees }: World, shadows: ShadowGenerator): Forest {
+  const random = seededRandom(seed + 1);
+  createGround(scene, terrain.triangles, rivers, random);
+  createGround(scene, terrain.surroundings, rivers, random);
+  createGrass(scene, terrain, rivers, random);
+  const inside = trees.map((tree) => ({ ...tree, y: terrain.heightAt(tree.x, tree.z), decor: false }));
+  return createTrees(scene, [...inside, ...plantDecor(terrain, rivers, random)], shadows);
 }

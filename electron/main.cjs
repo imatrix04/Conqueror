@@ -7,7 +7,7 @@ function createWindow() {
     height: 720,
     title: 'Conqueror',
     autoHideMenuBar: true,
-    backgroundColor: '#8ec5ee',
+    backgroundColor: '#a6cdea',
   });
   window.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }

@@ -14,84 +14,154 @@ export interface Character {
   update(state: PlayerState, groundHeight: number, walking: boolean, dt: number): void;
 }
 
+/** Un villageois : chemise de lin, gilet, besace en bandoulière. */
 export function createCharacter(scene: Scene, shadows: ShadowGenerator): Character {
-  const root = new TransformNode('character', scene);
-  const tunic = flatMaterial(scene, 'tunic', '#c8433a');
-  const cape = flatMaterial(scene, 'cape', '#8e2b30');
-  const skin = flatMaterial(scene, 'skin', '#eab98c');
-  const leather = flatMaterial(scene, 'leather', '#6e4a2e');
-  const pants = flatMaterial(scene, 'pants', '#3f3a4d');
-  const metal = flatMaterial(scene, 'metal', '#b9c2cf');
-  const gold = flatMaterial(scene, 'gold', '#e2b447');
-  const dark = flatMaterial(scene, 'dark', '#2b2430');
+  // Un peu de lumière propre : sans elle, les facettes tournées vers le bas sont presque noires.
+  const material = (name: string, hex: string) => {
+    const result = flatMaterial(scene, name, hex);
+    result.emissiveColor = result.diffuseColor.scale(0.16);
+    return result;
+  };
+  const skin = material('skin', '#e8b48a');
+  const lips = material('lips', '#b9705c');
+  const hair = material('hair', '#5a3a22');
+  const eyes = material('eyes', '#2b2430');
+  const shirt = material('shirt', '#e6dcc3');
+  const vest = material('vest', '#5f7048');
+  const pants = material('pants', '#6b5a48');
+  const leather = material('leather', '#7a4b2a');
+  const shoes = material('shoes', '#3f2c20');
+  const brass = material('brass', '#c99b4a');
 
-  const attach = (mesh: Mesh, material: StandardMaterial, parent: TransformNode, x: number, y: number, z: number) => {
-    facet(mesh, material);
+  const root = new TransformNode('character', scene);
+
+  /** Point d'articulation : ce qui y est attaché tourne autour de lui. */
+  const joint = (parent: TransformNode, x: number, y: number, z = 0) => {
+    const node = new TransformNode('joint', scene);
+    node.parent = parent;
+    node.position.set(x, y, z);
+    return node;
+  };
+  const attach = (mesh: Mesh, color: StandardMaterial, parent: TransformNode, x: number, y: number, z: number) => {
+    facet(mesh, color);
     mesh.parent = parent;
     mesh.position.set(x, y, z);
     shadows.addShadowCaster(mesh);
     return mesh;
   };
   const box = (width: number, height: number, depth: number) => CreateBox('box', { width, height, depth }, scene);
-  const prism = (height: number, top: number, bottom: number, sides = 6) =>
-    CreateCylinder('prism', { height, diameterTop: top, diameterBottom: bottom, tessellation: sides }, scene);
-  const gem = (radius: number) => CreateIcoSphere('gem', { radius, subdivisions: 1 }, scene);
-
-  /** Membre qui pivote depuis son point d'attache (hanche ou épaule). */
-  const limb = (x: number, y: number) => {
-    const pivot = new TransformNode('limb', scene);
-    pivot.parent = root;
-    pivot.position.set(x, y, 0);
-    return pivot;
+  /** Tronc de cône à huit pans, une face tournée vers l'avant. */
+  const prism = (height: number, top: number, bottom: number, depth = 1) => {
+    const mesh = CreateCylinder('prism', { height, diameterTop: top, diameterBottom: bottom, tessellation: 8 }, scene);
+    mesh.rotation.y = Math.PI / 8;
+    mesh.bakeCurrentTransformIntoVertices();
+    mesh.scaling.z = depth;
+    return mesh;
   };
+  const ball = (radius: number, subdivisions = 1) => CreateIcoSphere('ball', { radius, subdivisions }, scene);
 
-  // Buste, ceinture et épaulières.
-  attach(prism(0.6, 0.62, 0.46), tunic, root, 0, 0.93, 0).scaling.z = 0.75;
-  attach(prism(0.12, 0.5, 0.52), leather, root, 0, 0.67, 0).scaling.z = 0.8;
-  attach(box(0.12, 0.1, 0.05), gold, root, 0, 0.67, 0.2);
-  for (const x of [-0.31, 0.31]) attach(gem(0.14), metal, root, x, 1.17, 0).scaling.y = 0.75;
+  // --- Bassin et buste (hauteurs mesurées depuis le sol) ---
+  attach(prism(0.18, 0.4, 0.36, 0.68), pants, root, 0, 0.86, 0);
+  const upper = joint(root, 0, 0.93);
+  attach(prism(0.07, 0.43, 0.43, 0.68), leather, upper, 0, 0, 0);
+  attach(box(0.08, 0.06, 0.03), brass, upper, 0, 0, 0.145);
+  attach(prism(0.45, 0.52, 0.41, 0.66), vest, upper, 0, 0.25, 0);
+  attach(prism(0.06, 0.34, 0.52, 0.66), vest, upper, 0, 0.5, 0);
 
-  // Cape, écartée du dos vers le bas.
-  const capeMesh = attach(box(0.48, 0.78, 0.05), cape, root, 0, 0.84, -0.27);
-  capeMesh.rotation.x = 0.16;
+  // Devant de la chemise entre les pans du gilet, boutons et col ouvert.
+  attach(box(0.13, 0.42, 0.02), shirt, upper, 0, 0.26, 0.145).rotation.x = 0.08;
+  for (const y of [0.13, 0.23, 0.33]) attach(box(0.025, 0.025, 0.02), leather, upper, 0, y, 0.148 + y * 0.08);
+  for (const side of [-1, 1]) {
+    const collar = attach(box(0.11, 0.05, 0.06), shirt, upper, side * 0.065, 0.51, 0.12);
+    collar.rotation.set(0.35, 0, side * -0.45);
+  }
 
-  // Tête, yeux, nez et casque à pointe dorée.
-  attach(gem(0.25), skin, root, 0, 1.46, 0);
-  for (const x of [-0.09, 0.09]) attach(box(0.05, 0.07, 0.04), dark, root, x, 1.47, 0.22);
-  attach(gem(0.05), skin, root, 0, 1.41, 0.24);
-  attach(prism(0.22, 0.3, 0.56, 8), metal, root, 0, 1.69, 0);
-  attach(prism(0.06, 0.58, 0.58, 8), gold, root, 0, 1.58, 0);
-  attach(prism(0.16, 0, 0.1), gold, root, 0, 1.87, 0);
+  // Bandoulière (devant et dos) et besace sur la hanche.
+  // De l'épaule droite à la besace, sur la hanche gauche.
+  for (const z of [0.163, -0.158]) {
+    attach(box(0.055, 0.6, 0.02), leather, upper, 0, 0.24, z).rotation.z = 0.68;
+  }
+  attach(box(0.065, 0.02, 0.32), leather, upper, -0.175, 0.49, 0);
+  attach(box(0.12, 0.19, 0.22), leather, upper, 0.265, -0.07, 0);
+  attach(box(0.13, 0.08, 0.23), shoes, upper, 0.268, 0, 0);
+  attach(box(0.02, 0.04, 0.04), brass, upper, 0.34, -0.03, 0);
 
-  const legs = [-0.13, 0.13].map((x) => {
-    const hip = limb(x, 0.64);
-    attach(box(0.18, 0.4, 0.2), pants, hip, 0, -0.2, 0);
-    attach(box(0.22, 0.24, 0.3), leather, hip, 0, -0.52, 0.04);
-    return hip;
+  // --- Tête ---
+  attach(prism(0.1, 0.13, 0.15), skin, upper, 0, 0.56, 0);
+  const head = joint(upper, 0, 0.57);
+  attach(ball(0.19, 2), skin, head, 0, 0.17, 0).scaling.set(0.95, 1.08, 0.95);
+  for (const side of [-1, 1]) {
+    attach(box(0.036, 0.046, 0.03), eyes, head, side * 0.068, 0.185, 0.17);
+    attach(box(0.07, 0.018, 0.03), hair, head, side * 0.07, 0.235, 0.17).rotation.z = side * -0.08;
+    attach(ball(0.042), skin, head, side * 0.185, 0.16, 0).scaling.x = 0.55;
+  }
+  attach(CreateCylinder('nose', { height: 0.08, diameterTop: 0.015, diameterBottom: 0.06, tessellation: 4 }, scene), skin, head, 0, 0.14, 0.185);
+  attach(box(0.075, 0.016, 0.02), lips, head, 0, 0.08, 0.165);
+
+  // Cheveux courts : calotte, nuque, pattes et mèches sur le front.
+  attach(ball(0.205, 2), hair, head, 0, 0.245, -0.035).scaling.set(1, 0.82, 1);
+  attach(box(0.27, 0.18, 0.09), hair, head, 0, 0.15, -0.14);
+  for (const side of [-1, 1]) attach(box(0.035, 0.12, 0.09), hair, head, side * 0.17, 0.2, -0.04);
+  [-0.09, 0, 0.09].forEach((x, i) => {
+    const lock = attach(box(0.095, 0.055, 0.08), hair, head, x, 0.305 - i * 0.008, 0.125);
+    lock.rotation.set(0.35, x * 1.5, -0.2);
   });
 
+  // --- Jambes : cuisse, genou, tibia, chaussure ---
+  const legs = [-0.105, 0.105].map((x) => {
+    const hip = joint(root, x, 0.82);
+    attach(prism(0.4, 0.19, 0.145), pants, hip, 0, -0.19, 0);
+    const knee = joint(hip, 0, -0.39);
+    attach(prism(0.3, 0.15, 0.13), pants, knee, 0, -0.13, 0);
+    attach(prism(0.13, 0.155, 0.145), shoes, knee, 0, -0.32, 0);
+    attach(box(0.15, 0.09, 0.25), shoes, knee, 0, -0.385, 0.045);
+    return { hip, knee };
+  });
+
+  // --- Bras : manche retroussée, coude, avant-bras, main ---
   const arms = [-1, 1].map((side) => {
-    const shoulder = limb(side * 0.36, 1.14);
-    shoulder.rotation.z = side * 0.14;
-    attach(prism(0.42, 0.17, 0.13), tunic, shoulder, 0, -0.2, 0);
-    attach(gem(0.09), skin, shoulder, 0, -0.47, 0);
-    return shoulder;
+    const shoulder = joint(upper, side * 0.29, 0.42);
+    shoulder.rotation.z = side * 0.11;
+    attach(ball(0.085), shirt, shoulder, 0, 0, 0);
+    attach(prism(0.27, 0.14, 0.115), shirt, shoulder, 0, -0.12, 0);
+    const elbow = joint(shoulder, 0, -0.26);
+    attach(prism(0.07, 0.135, 0.135), shirt, elbow, 0, 0, 0);
+    attach(prism(0.22, 0.095, 0.075), skin, elbow, 0, -0.12, 0);
+    attach(box(0.07, 0.1, 0.09), skin, elbow, 0, -0.27, 0);
+    attach(box(0.03, 0.05, 0.03), skin, elbow, -side * 0.035, -0.25, 0.05);
+    return { shoulder, elbow };
   });
 
   let stride = 0;
+  let idle = 0;
+  /** 0 à l'arrêt, 1 en marche : évite les à-coups entre les deux poses. */
+  let blend = 0;
   return {
     root,
     update(state, groundHeight, walking, dt) {
-      stride = walking ? stride + dt * 12 : 0;
-      const swing = Math.sin(stride);
-      // Petit rebond à chaque pas.
-      root.position.set(state.x, groundHeight + Math.abs(swing) * 0.06, state.z);
+      stride = walking ? stride + dt * 11 : stride;
+      idle += dt;
+      blend += ((walking ? 1 : 0) - blend) * Math.min(1, dt * 10);
+      const swing = Math.sin(stride) * blend;
+      const breath = Math.sin(idle * 2.2) * (1 - blend);
+
+      root.position.set(state.x, groundHeight + Math.abs(swing) * 0.045, state.z);
       root.rotation.y = state.heading;
-      legs[0].rotation.x = swing * 0.6;
-      legs[1].rotation.x = -swing * 0.6;
-      arms[0].rotation.x = -swing * 0.5;
-      arms[1].rotation.x = swing * 0.5;
-      capeMesh.rotation.x = walking ? 0.4 : 0.16;
+      upper.rotation.set(blend * 0.07, swing * 0.09, 0);
+      upper.scaling.y = 1 + breath * 0.008;
+      head.rotation.set(-blend * 0.05, -swing * 0.07 + Math.sin(idle * 0.6) * 0.18 * (1 - blend), 0);
+
+      legs.forEach(({ hip, knee }, i) => {
+        const way = i === 0 ? 1 : -1;
+        hip.rotation.x = swing * way * 0.6;
+        // Le genou plie pendant que la jambe revient vers l'avant.
+        knee.rotation.x = Math.max(0, -Math.cos(stride) * way) * 0.95 * blend;
+      });
+      arms.forEach(({ shoulder, elbow }, i) => {
+        const way = i === 0 ? -1 : 1;
+        shoulder.rotation.x = swing * way * 0.55 + breath * 0.02;
+        elbow.rotation.x = -0.18 - blend * 0.3 + Math.min(0, swing * way) * 0.35;
+      });
     },
   };
 }
