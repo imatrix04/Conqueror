@@ -23,7 +23,9 @@ const TILE = 40;
 const ANIMATED_RANGE = 70;
 const REACH = RIVER_HALF_WIDTH + 1.2;
 const FOAM_PER_RIVER = 320;
-const WATER_SHADES = ['#2f86b8', '#3796c6', '#45a6d2', '#62bbdd'].map((h) => Color3.FromHexString(h));
+const hex = (list: string[]) => list.map((h) => Color3.FromHexString(h));
+const DEEP_SHADES = hex(['#23709f', '#2a7fb0', '#3590bf', '#4aa6cf']);
+const SHALLOW_SHADES = hex(['#4bb0bd', '#59bfc6', '#6ccdcd', '#8cdcd6']);
 
 export interface Water {
   update(dt: number, focus: { x: number; z: number }): void;
@@ -32,6 +34,8 @@ export interface Water {
 interface WaterVertex {
   x: number;
   z: number;
+  /** Près d'une berge : l'eau est peu profonde. */
+  shallow: boolean;
   /** Rivières qui passent ici, avec leur poids dans le mélange. */
   flows: { along: number; across: number; weight: number }[];
 }
@@ -67,11 +71,13 @@ function createSurface(
     if (!found) {
       const x = column * CELL - size / 2;
       const z = row * CELL - size / 2;
+      let nearest = Infinity;
       const flows = rivers.map((river) => {
         const { along, across, distance } = sampleRiver(river, x, z);
+        nearest = Math.min(nearest, distance);
         return { along, across, weight: Math.max(0, REACH + CELL * 2 - distance) ** 3 };
       });
-      found = { x, z, flows: flows.filter((f) => f.weight > 0) };
+      found = { x, z, shallow: nearest > RIVER_HALF_WIDTH - 0.9, flows: flows.filter((f) => f.weight > 0) };
       cache.set(key, found);
     }
     return found;
@@ -124,8 +130,9 @@ function createSurface(
       for (let i = 0; i < grid.length; i += 3) {
         let wave = 0;
         for (let k = i; k < i + 3; k++) wave += flowWave(grid[k], time, 0.8, 2) / 3;
-        const index = Math.max(0, Math.min(Math.floor((wave + 1) * 2), WATER_SHADES.length - 1));
-        const shade = WATER_SHADES[index];
+        const shades = grid[i].shallow || grid[i + 1].shallow || grid[i + 2].shallow ? SHALLOW_SHADES : DEEP_SHADES;
+        const index = Math.max(0, Math.min(Math.floor((wave + 1) * 2), shades.length - 1));
+        const shade = shades[index];
         for (let k = i; k < i + 3; k++) {
           colors[k * 4] = shade.r;
           colors[k * 4 + 1] = shade.g;

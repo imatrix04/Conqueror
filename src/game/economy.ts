@@ -22,10 +22,13 @@ export function fenceCost(path: readonly RoadPoint[]): number {
 
 /** Prix d'un entrepôt à bois. */
 export const STORAGE_COST = 6;
+/** Prix d'une maison. */
+export const HOUSE_COST = 8;
 
 /** Bois à payer pour construire ; les routes sont gratuites. */
 export function buildCost(kind: Kind, path: readonly RoadPoint[]): number {
   if (kind === 'fence') return fenceCost(path);
+  if (kind === 'house') return HOUSE_COST;
   return kind === 'storage' ? STORAGE_COST : 0;
 }
 

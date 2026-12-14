@@ -15,9 +15,18 @@ import { applyRoads, type RoadPoint } from './game/roads';
 import type { Tree } from './game/trees';
 import { createCameraControl, relativeToCamera } from './camera';
 import { createActions } from './chop';
-import { padOf } from './game/storage';
+import { isKept, JOB_NAMES, roomIn, storageCapacity, type Job } from './game/jobs';
+import { createHouseLayer } from './render/house';
+import { createVillage } from './village';
+import { isPlot, padOf } from './game/storage';
+import { CROPS, stageOf, type Crop, type Food } from './game/farming';
+import { createFarm } from './farm';
+import { createFieldLayer } from './render/fields';
 import { LOGS_PER_TREE, REGROW_SECONDS, WOOD_PER_STUMP } from './game/wood';
 import { createStorageLayer } from './render/storage';
+import { createTownHallLayer } from './render/townhall';
+import { isAlly, TERRITORY_RADIUS, type Builder } from './game/territory';
+import { createCoop } from './coop';
 import { createWorld } from './game/world';
 import { createBuildMode } from './build';
 import { createKeyboardInput } from './input';
@@ -57,10 +66,14 @@ function startGame({ name, seed, connection, invite }: Session): void {
   camera.attachControl(canvas, true);
 
   const sky = new HemisphericLight('sky', new Vector3(0, 1, 0), scene);
-  sky.intensity = 0.7;
+  sky.intensity = 0.72;
+  sky.diffuse = Color3.FromHexString('#eef4ff');
+  // Lumière renvoyée par le sol : les faces à l'ombre restent colorées.
+  sky.groundColor = Color3.FromHexString('#4c5a6e');
   const sun = new DirectionalLight('sun', new Vector3(-0.5, -1, 0.4), scene);
   sun.position = new Vector3(30, 60, -25);
-  sun.intensity = 0.7;
+  sun.intensity = 0.75;
+  sun.diffuse = Color3.FromHexString('#ffedc7');
   // Bornes serrées : sinon le `bias` ci-dessous efface les ombres.
   sun.shadowMinZ = 1;
   sun.shadowMaxZ = 160;
@@ -84,19 +97,15 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const tag = createNameTag(scene, name);
   const others = createOthers(scene, shadows, terrain, spawn);
 
-  /** Liste des joueurs, et pour l'hôte l'adresse à donner à ses amis. */
-  const showRoster = () => {
-    const roster = document.querySelector<HTMLElement>('#roster')!;
-    const line = (text: string, className = '') => Object.assign(document.createElement('div'), { textContent: text, className });
-    roster.replaceChildren(...[name, ...others.names()].map((player) => line(player)));
-    if (invite) {
-      roster.append(
-        line(invite.length ? 'Adresse à donner à tes amis :' : 'Aucun réseau détecté.', 'title'),
-        ...invite.map((address) => line(address, 'address')),
-      );
-    }
-    roster.hidden = false;
-  };
+  const coop = createCoop({
+    name,
+    me: id,
+    invite,
+    others: () => others.list(),
+    send: (message) => connection?.send(message),
+  });
+  /** Qui construit : nous, et l'éventuel partenaire de coop. */
+  const builder = (): Builder => ({ me: id, partner: coop.partner() });
   const readInput = createKeyboardInput();
   const view = createCameraControl(camera, terrain.heightAt);
 
@@ -115,16 +124,98 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const regrowing = new Map<number, number>();
   /** Arbres et souches : on ne construit pas dessus. */
   let obstacles = world.trees;
-  const wood = () => storages.reduce((sum, s) => sum + (s.stock ?? 0), carried);
+  /** Les entrepôts où l\'on peut puiser : les siens et ceux du partenaire. */
+  const ourStorages = () => storages.filter((s) => isAlly(builder(), s.owner));
+  const wood = () => ourStorages().reduce((sum, s) => sum + (s.stock ?? 0), carried);
   const storageLayer = createStorageLayer(scene, terrain, shadows);
   let storages: Construction[] = [];
+  const townHallLayer = createTownHallLayer(scene, terrain, shadows);
+  const houseLayer = createHouseLayer(scene, terrain, shadows);
+  const houses = () => constructions.filter((c) => c.kind === 'house');
+  const ourHouses = () => houses().filter((h) => h.owner === id);
+  const kept = (storage: number) => isKept(storage, constructions, (owner) => isAlly(builder(), owner));
+  /** Panneau d'une maison : le métier de ses habitants. */
+  const housePanel = document.querySelector<HTMLElement>('#house')!;
+  let openedHouse: number | null = null;
+  const showHouse = () => {
+    const house = ourHouses().find((h) => h.id === openedHouse);
+    housePanel.hidden = !house;
+    if (!house) return;
+    const button = (label: string, action: () => void, active = false) => {
+      const result = Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: active ? 'active' : '' });
+      result.onclick = () => {
+        result.blur();
+        action();
+      };
+      return result;
+    };
+    const lines = (house.jobs ?? []).map((job, resident) => {
+      const line = document.createElement('div');
+      line.append(
+        Object.assign(document.createElement('b'), { textContent: `Habitant ${resident + 1}` }),
+        ...(Object.keys(JOB_NAMES) as Job[]).map((next) =>
+          button(JOB_NAMES[next], () => chooseJob(house.id, resident, next), job === next),
+        ),
+      );
+      return line;
+    });
+    const header = document.createElement('div');
+    header.append(
+      Object.assign(document.createElement('b'), { textContent: 'Maison' }),
+      button('Fermer', () => {
+        openedHouse = null;
+        showHouse();
+      }),
+    );
+    housePanel.replaceChildren(header, ...lines);
+  };
+  const setJob = (house: number, resident: number, job: Job) => {
+    constructions = constructions.map((c) =>
+      c.id === house ? { ...c, jobs: (c.jobs ?? []).map((old, i) => (i === resident ? job : old)) } : c,
+    );
+    showHouse();
+    showWood();
+  };
+  const chooseJob = (house: number, resident: number, job: Job) =>
+    connection ? connection.send({ type: 'job', id: house, resident, job }) : setJob(house, resident, job);
+  const fieldLayer = createFieldLayer(scene, terrain, shadows);
+  const food: Food = { wheat: 0, potato: 0 };
+  const fields = () => constructions.filter((c) => c.kind === 'field');
+  const fieldViews = () =>
+    fields().map(({ points, crop, sownAt = 0 }) => ({ points, crop, stage: crop ? stageOf(crop, (Date.now() - sownAt) / 1000) : (0 as const) }));
+  const stagesKey = () => fieldViews().map((v) => `${v.crop}${v.stage}`).join();
+  /** Stades affichés : les plants ne sont redessinés que quand ils changent. */
+  let drawnStages = '';
+  const showFields = () => {
+    drawnStages = stagesKey();
+    fieldLayer.show(fieldViews());
+  };
+  /** Réserves de nourriture à l'écran, dès qu'il y a un champ. */
+  const showFood = () => {
+    const panel = document.querySelector<HTMLElement>('#food')!;
+    panel.hidden = fields().length === 0 && food.wheat + food.potato === 0;
+    panel.textContent = `${CROPS.wheat.name} : ${food.wheat} · ${CROPS.potato.name} : ${food.potato}`;
+  };
+  const setCrop = (field: number, crop: Crop | undefined) => {
+    constructions = constructions.map((c) => (c.id === field ? { ...c, crop, sownAt: Date.now() } : c));
+    showFields();
+  };
+  const harvested = (field: number, crop: Crop, amount: number, byMe: boolean) => {
+    if (byMe) food[crop] += amount;
+    setCrop(field, undefined);
+    showFood();
+  };
+  /** Entrepôts et hôtel de ville : ils barrent le passage. */
+  let buildings: Construction[] = [];
   let carried = 0;
   /** Compteur de bois à l'écran, et fagot sur le dos. */
   const showWood = () => {
-    const stock = storages.reduce((sum, s) => sum + (s.stock ?? 0), 0);
+    const own = ourStorages();
+    const stock = own.reduce((sum, s) => sum + (s.stock ?? 0), 0);
+    const capacity = own.reduce((sum, s) => sum + storageCapacity(kept(s.id)), 0);
     const panel = document.querySelector<HTMLElement>('#wood')!;
     panel.hidden = false;
-    panel.textContent = `Bois porté : ${carried}/9` + (storages.length > 0 ? ` · En entrepôt : ${stock}` : '');
+    panel.textContent = `Bois porté : ${carried}/9` + (own.length > 0 ? ` · En entrepôt : ${stock}/${capacity}` : '');
     character.carry(carried);
   };
   let standingTrees = world.trees;
@@ -145,18 +236,26 @@ function startGame({ name, seed, connection, invite }: Session): void {
     const roads = next.filter((c) => c.kind === 'road');
     fences = next.filter((c) => c.kind === 'fence');
     storages = next.filter((c) => c.kind === 'storage');
+    buildings = next.filter((c) => isPlot(c) && c.kind !== 'field');
     // Le sol est aussi aplani (et l'herbe retirée) sous les bâtiments.
-    const flattened = [...roads, ...storages.map((s) => ({ id: s.id, points: padOf(s.points) }))];
+    const flattened = [...roads, ...next.filter(isPlot).map((b) => ({ id: b.id, points: padOf(b.points, b.kind) }))];
     applyRoads(terrain, flattened, world.rivers);
     map.reshape(flattened);
     roadLayer.show(roads);
     fenceLayer.show(fences);
     storageLayer.show(storages.map((s) => ({ id: s.id, points: s.points, stock: s.stock ?? 0 })));
+    townHallLayer.show(next.filter((c) => c.kind === 'townhall'));
+    houseLayer.show(next.filter((c) => c.kind === 'house'));
+    showHouse();
+    showFields();
+    showFood();
     refreshTrees();
     showWood();
   };
   const add = (construction: Construction) => setConstructions([...constructions, construction]);
   const remove = (removed: number) => setConstructions(constructions.filter((c) => c.id !== removed));
+  const relocate = (moved: number, points: RoadPoint[]) =>
+    setConstructions(constructions.map((c) => (c.id === moved ? { ...c, points } : c)));
   let localId = 0;
   /** Des bûches ramassées, par nous ou par un autre. */
   const takeLogs = (index: number, byMe: boolean) => {
@@ -188,8 +287,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     storageLayer.show(storages.map((s) => ({ id: s.id, points: s.points, stock: s.stock ?? 0 })));
     showWood();
   };
-  const setStock = (storage: number, stock: number, byMe: boolean) => {
-    if (byMe) carried = 0;
+  const setStock = (storage: number, stock: number, byMe: boolean, left = 0) => {
+    if (byMe) carried = left;
     constructions = constructions.map((c) => (c.id === storage ? { ...c, stock } : c));
     storages = constructions.filter((c) => c.kind === 'storage');
     storageLayer.show(storages.map((s) => ({ id: s.id, points: s.points, stock: s.stock ?? 0 })));
@@ -218,7 +317,13 @@ function startGame({ name, seed, connection, invite }: Session): void {
     roadLayer,
     fenceLayer,
     storageLayer,
+    townHallLayer,
+    fieldLayer,
+    houseLayer,
     range: createRangeCircle(scene, terrain),
+    territory: createRangeCircle(scene, terrain, TERRITORY_RADIUS, new Color3(0.45, 0.75, 1)),
+    allyTerritory: createRangeCircle(scene, terrain, TERRITORY_RADIUS, new Color3(0.6, 1, 0.6)),
+    builder,
     player: () => player,
     constructions: () => constructions,
     trees: () => obstacles,
@@ -226,18 +331,42 @@ function startGame({ name, seed, connection, invite }: Session): void {
     // En réseau, le serveur fait foi : la construction s'affiche quand il la renvoie.
     build: (kind: Kind, points: RoadPoint[]) => {
       if (!connection) {
-        const payment = pay(buildCost(kind, points), carried, storages);
+        const payment = pay(buildCost(kind, points), carried, ourStorages());
         if (!payment) return;
         spend(payment, true);
-        return add({ id: ++localId, kind, points });
+        return add({ id: ++localId, kind, points, owner: id });
       }
       // La portée est vérifiée à partir de la dernière position envoyée.
       connection.send({ type: 'state', ...player, walking: false });
       connection.send({ type: 'build', kind, points });
     },
     erase: (erased) => (connection ? connection.send({ type: 'erase', id: erased }) : remove(erased)),
+    move: (moved, points) => {
+      if (!connection) return relocate(moved, points);
+      connection.send({ type: 'state', ...player, walking: false });
+      connection.send({ type: 'move', id: moved, points });
+    },
   });
   showWood();
+  const ourFields = () => fields().filter((f) => isAlly(builder(), f.owner));
+  const farm = createFarm({
+    player: () => player,
+    fields: ourFields,
+    sow: (field, crop) => {
+      if (!connection) return setCrop(field, crop);
+      connection.send({ type: 'state', ...player, walking: false });
+      connection.send({ type: 'sow', id: field, crop });
+    },
+    harvest: (field) => {
+      if (!connection) {
+        const crop = fields().find((f) => f.id === field)?.crop;
+        if (crop) harvested(field, crop, CROPS[crop].yield, true);
+        return;
+      }
+      connection.send({ type: 'state', ...player, walking: false });
+      connection.send({ type: 'harvest', id: field });
+    },
+  });
   const actions = createActions({
     scene,
     camera,
@@ -253,7 +382,9 @@ function startGame({ name, seed, connection, invite }: Session): void {
       connection.send({ type: 'state', ...player, walking: false });
       connection.send({ type: 'uproot', tree: index, x, z });
     },
-    storages: () => storages,
+    storages: ourStorages,
+    fields: ourFields,
+    farm: farm.use,
     carried: () => carried,
     take: (index) => {
       if (!connection) return takeLogs(index, true);
@@ -262,12 +393,20 @@ function startGame({ name, seed, connection, invite }: Session): void {
       connection.send({ type: 'take', tree: index, x, z });
     },
     store: (storage) => {
-      if (!connection) {
-        const target = storages.find((s) => s.id === storage);
-        return setStock(storage, (target?.stock ?? 0) + carried, true);
+      const stock = storages.find((s) => s.id === storage)?.stock ?? 0;
+      const amount = Math.min(carried, roomIn(stock, kept(storage)));
+      if (amount === 0) return 'Cet entrepôt est plein : un magasinier l’agrandirait.';
+      if (!connection) setStock(storage, stock + amount, true, carried - amount);
+      else {
+        connection.send({ type: 'state', ...player, walking: false });
+        connection.send({ type: 'store', id: storage });
       }
-      connection.send({ type: 'state', ...player, walking: false });
-      connection.send({ type: 'store', id: storage });
+      return `${amount} bois déposé(s) à l’entrepôt`;
+    },
+    houses: ourHouses,
+    openHouse: (house) => {
+      openedHouse = house;
+      showHouse();
     },
     player: () => player,
     enabled: () => !buildMode.open(),
@@ -287,12 +426,46 @@ function startGame({ name, seed, connection, invite }: Session): void {
     },
   });
 
+  // Les habitants au travail : en réseau, le serveur valide ce qu'ils font.
+  const village = createVillage({
+    builder,
+    constructions: () => constructions,
+    trees: world.trees,
+    standing: (index) => !felled.has(index),
+    rivers: world.rivers,
+    food: () => food,
+    fell: (house, resident, tree) => {
+      if (connection) return connection.send({ type: 'work', id: house, resident, action: 'fell', target: tree });
+      regrowing.set(tree, REGROW_SECONDS);
+      fellTree(tree);
+      taken.add(tree);
+      refreshTrees();
+    },
+    deliver: (house, resident, storage) => {
+      if (connection) return connection.send({ type: 'work', id: house, resident, action: 'deliver', target: storage });
+      const stock = storages.find((s) => s.id === storage)?.stock ?? 0;
+      setStock(storage, stock + Math.min(LOGS_PER_TREE, roomIn(stock, kept(storage))), false);
+    },
+    sow: (house, resident, field, crop) =>
+      connection ? connection.send({ type: 'work', id: house, resident, action: 'sow', target: field, crop }) : setCrop(field, crop),
+    harvest: (house, resident, field) => {
+      if (connection) return connection.send({ type: 'work', id: house, resident, action: 'harvest', target: field });
+      const crop = fields().find((f) => f.id === field)?.crop;
+      if (crop) harvested(field, crop, CROPS[crop].yield, true);
+    },
+  });
+
   if (connection) {
     connection.welcome.players.forEach(others.add);
     connection.welcome.felled.forEach((index) => felled.add(index));
     connection.welcome.taken.forEach((index) => taken.add(index));
     connection.welcome.uprooted.forEach((index) => uprooted.add(index));
-    setConstructions(connection.welcome.constructions);
+    Object.assign(food, connection.welcome.food);
+    setConstructions(
+      connection.welcome.constructions.map((c) => (c.crop ? { ...c, sownAt: Date.now() - (c.age ?? 0) * 1000 } : c)),
+    );
+    coop.setPairs(connection.welcome.coop);
+    showWood();
     connection.send({ type: 'state', ...player, walking: false });
     connection.listen(
       (message) => {
@@ -301,19 +474,28 @@ function startGame({ name, seed, connection, invite }: Session): void {
         else if (message.type === 'leave') others.remove(message.id);
         else if (message.type === 'built') add(message.construction);
         else if (message.type === 'erase') remove(message.id);
+        else if (message.type === 'moved') relocate(message.id, message.points);
         else if (message.type === 'felled') fellTree(message.tree);
         else if (message.type === 'taken') takeLogs(message.tree, message.player === id);
         else if (message.type === 'uprooted') uprootStump(message.tree, message.player === id);
         else if (message.type === 'regrown') regrow(message.tree);
         else if (message.type === 'spent') spend(message, message.player === id);
-        else if (message.type === 'stored') setStock(message.id, message.stock, message.player === id);
-        if (message.type === 'join' || message.type === 'leave') showRoster();
+        else if (message.type === 'stored') setStock(message.id, message.stock, message.player === id, message.carried);
+        else if (message.type === 'job') setJob(message.id, message.resident, message.job);
+        else if (message.type === 'residents') village.receive(message.states);
+        else if (message.type === 'sown') setCrop(message.id, message.crop);
+        else if (message.type === 'harvested') harvested(message.id, message.crop, message.amount, message.player === id);
+        else if (message.type === 'coop') {
+          coop.setPairs(message.pairs);
+          showWood();
+        } else if (message.type === 'coop-request') coop.requested(message.from);
+        else if (message.type === 'coop-refused') coop.refused(message.by);
+        if (message.type === 'join' || message.type === 'leave') coop.refresh();
       },
       () => {
         document.querySelector<HTMLElement>('#lost')!.hidden = false;
       },
     );
-    showRoster();
   }
   let sinceSent = 0;
 
@@ -322,7 +504,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     // On reste immobile le temps de tracer : la zone de construction ne bouge pas.
     const input = relativeToCamera(buildMode.drawing() ? { x: 0, z: 0 } : readInput(), camera.alpha);
-    player = movePlayer(player, input, dt, { rivers: world.rivers, trees: standingTrees, fences, storages });
+    player = movePlayer(player, input, dt, { rivers: world.rivers, trees: standingTrees, fences, storages: buildings });
     const ground = terrain.heightAt(player.x, player.z);
     const walking = input.x !== 0 || input.z !== 0;
     character.update(player, ground, walking, dt);
@@ -331,6 +513,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     if (sinceSent >= SEND_PERIOD) {
       sinceSent = 0;
       connection?.send({ type: 'state', ...player, walking });
+      const states = village.states();
+      if (states.length > 0) connection?.send({ type: 'residents', states: states.slice(0, 60) });
     }
     // La caméra suit le relief avec un peu d'inertie.
     camera.target.set(player.x, camera.target.y + (ground + 1 - camera.target.y) * Math.min(1, dt * 6), player.z);
@@ -339,6 +523,16 @@ function startGame({ name, seed, connection, invite }: Session): void {
     map.forest.update(camera.position, camera.target, dt);
     buildMode.update();
     actions.update(dt);
+    village.update(dt);
+    houseLayer.update(dt, village.pose);
+    // On s\'éloigne : le panneau de la maison se referme.
+    const opened = houses().find((h) => h.id === openedHouse);
+    if (opened && Math.hypot(opened.points[0][0] - player.x, opened.points[0][1] - player.z) > 9) {
+      openedHouse = null;
+      showHouse();
+    }
+    farm.update();
+    if (stagesKey() !== drawnStages) showFields();
     for (const [index, left] of regrowing) {
       if (left > dt) regrowing.set(index, left - dt);
       else regrow(index);

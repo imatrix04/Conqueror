@@ -2,9 +2,12 @@
 import type { PlayerState } from '../game/movement';
 import type { Construction, Kind } from '../game/constructions';
 import type { RoadPoint } from '../game/roads';
+import type { Crop, Food } from '../game/farming';
+import type { Job } from '../game/jobs';
+import type { ResidentState } from '../village';
 
 /** Doit rester égal à PROTOCOL dans electron/server.cjs. */
-export const PROTOCOL = 6;
+export const PROTOCOL = 11;
 export const DEFAULT_PORT = 7777;
 export const MAX_NAME = 16;
 
@@ -26,12 +29,16 @@ export interface Welcome {
   seed: number;
   players: RemotePlayer[];
   constructions: Construction[];
+  /** Les paires de joueurs en coop. */
+  coop: [number, number][];
   /** Numéros des arbres abattus, dans la liste des arbres du monde. */
   felled: number[];
   /** Arbres abattus dont les bûches ont été ramassées. */
   taken: number[];
   /** Arbres dont la souche a été arrachée : ils ne repousseront pas. */
   uprooted: number[];
+  /** Nos réserves de nourriture, si l'on revient dans la partie. */
+  food: Food;
 }
 
 export type ServerMessage =
@@ -47,7 +54,15 @@ export type ServerMessage =
   | { type: 'regrown'; tree: number }
   /** Un joueur a payé une construction. */
   | { type: 'spent'; player: number; carried: number; stocks: [id: number, stock: number][] }
-  | { type: 'stored'; id: number; stock: number; player: number }
+  | { type: 'stored'; id: number; stock: number; player: number; carried: number }
+  | { type: 'job'; id: number; resident: number; job: Job }
+  | { type: 'residents'; states: ResidentState[] }
+  | { type: 'sown'; id: number; crop: Crop }
+  | { type: 'harvested'; id: number; player: number; crop: Crop; amount: number }
+  | { type: 'coop'; pairs: [number, number][] }
+  | { type: 'coop-request'; from: number }
+  | { type: 'coop-refused'; by: number }
+  | { type: 'moved'; id: number; points: RoadPoint[] }
   | { type: 'error'; message: string };
 
 export type ClientMessage =
@@ -59,4 +74,14 @@ export type ClientMessage =
   | { type: 'take'; tree: number; x: number; z: number }
   | { type: 'uproot'; tree: number; x: number; z: number }
   | { type: 'store'; id: number }
+  | { type: 'job'; id: number; resident: number; job: Job }
+  /** Ce qu'un de nos habitants vient de faire. `target` : arbre, entrepôt ou champ. */
+  | { type: 'work'; id: number; resident: number; action: 'fell' | 'deliver' | 'sow' | 'harvest'; target: number; crop?: Crop }
+  | { type: 'residents'; states: ResidentState[] }
+  | { type: 'sow'; id: number; crop: Crop }
+  | { type: 'harvest'; id: number }
+  | { type: 'coop-request'; to: number }
+  | { type: 'coop-answer'; from: number; accept: boolean }
+  | { type: 'coop-leave' }
+  | { type: 'move'; id: number; points: RoadPoint[] }
   | { type: 'erase'; id: number };

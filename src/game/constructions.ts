@@ -1,5 +1,7 @@
 // Ce que les joueurs construisent, et les règles communes à toutes les constructions.
 import { MAP_SIZE } from './core';
+import type { Job } from './jobs';
+import type { Crop } from './farming';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
 import { MAX_ROAD_POINTS, resample, roadAt, ROAD_HALF_WIDTH, type Road, type RoadPoint } from './roads';
 import { TREE_RADIUS, type Tree } from './trees';
@@ -10,12 +12,21 @@ export const BUILD_RANGE = 14;
 const SNAP = 1.2;
 const FENCE_HALF_WIDTH = 0.15;
 
-export type Kind = 'road' | 'fence' | 'storage';
+export type Kind = 'road' | 'fence' | 'storage' | 'townhall' | 'field' | 'house';
 
 export interface Construction extends Road {
   kind: Kind;
+  /** Métier de chaque habitant, pour une maison. */
+  jobs?: Job[];
+  /** Numéro du joueur qui l'a construite. */
+  owner?: number;
   /** Bois entreposé, pour un entrepôt. */
   stock?: number;
+  /** Ce qui pousse dans un champ, et quand il a été semé (horloge de ce poste, ms). */
+  crop?: Crop;
+  sownAt?: number;
+  /** Âge de la culture en secondes, tel que l'envoie le serveur à l'arrivée. */
+  age?: number;
 }
 
 export function inRange(player: { x: number; z: number }, [x, z]: RoadPoint): boolean {

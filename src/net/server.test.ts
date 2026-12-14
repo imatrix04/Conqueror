@@ -56,17 +56,27 @@ describe('serveur de partie', () => {
     eve.connection.send({ type: 'state', x: 60, z: 60, heading: 0, walking: false });
     // Eve est trop loin : ni construction ni effacement.
     eve.connection.send({ type: 'build', kind: 'road', points });
+    // Sans hôtel de ville, rien ne se construit.
+    const hall: [number, number][] = [[0, 0], [0, -1]];
     dan.connection.send({ type: 'build', kind: 'road', points });
-    await until(() => [dan, eve].every((p) => p.received.some((m) => m.type === 'built')));
+    dan.connection.send({ type: 'build', kind: 'townhall', points: hall });
+    dan.connection.send({ type: 'build', kind: 'road', points });
+    await until(() => [dan, eve].every((p) => p.received.filter((m) => m.type === 'built').length === 2));
 
     const late = await join('Fay');
-    expect(late.connection.welcome.constructions).toEqual([{ id: 1, kind: 'road', points }]);
+    expect(late.connection.welcome.constructions).toEqual([
+      { id: 1, kind: 'townhall', points: hall, owner: dan.connection.welcome.id },
+      { id: 2, kind: 'road', points, owner: dan.connection.welcome.id },
+    ]);
+    dan.connection.send({ type: 'erase', id: 1 }); // une route en dépend : refusé
 
-    eve.connection.send({ type: 'erase', id: 1 });
-    dan.connection.send({ type: 'erase', id: 1 });
-    await until(() => dan.received.some((m) => m.type === 'erase' && m.id === 1));
-    expect(eve.received.filter((m) => m.type === 'built')).toHaveLength(1);
-    expect((await join('Gil')).connection.welcome.constructions).toEqual([]);
+    eve.connection.send({ type: 'erase', id: 2 });
+    dan.connection.send({ type: 'erase', id: 2 });
+    await until(() => dan.received.some((m) => m.type === 'erase' && m.id === 2));
+    expect(dan.received.filter((m) => m.type === 'erase')).toHaveLength(1);
+    expect((await join('Gil')).connection.welcome.constructions).toEqual([
+      { id: 1, kind: 'townhall', points: hall, owner: dan.connection.welcome.id },
+    ]);
   });
 
   it("abat un arbre proche pour tout le monde", async () => {
@@ -80,8 +90,16 @@ describe('serveur de partie', () => {
   });
 
   it('suit le bois ramassé puis entreposé', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const founder = await join('Dan');
+    founder.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    founder.connection.send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    await until(() => founder.received.some((m) => m.type === 'built'));
     const kim = await join('Kim');
     const id = kim.connection.welcome.id;
+    kim.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    kim.connection.send({ type: 'build', kind: 'townhall', points: [[8, 8], [8, 7]] }); // trop près de Dan
     kim.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
     kim.connection.send({ type: 'take', tree: 20, x: 1, z: 0 }); // pas encore abattu
     const storageAt = (x: number) => ({ type: 'build' as const, kind: 'storage' as const, points: [[x, 0], [x, -1]] as [number, number][] });
@@ -91,6 +109,23 @@ describe('serveur de partie', () => {
       kim.connection.send({ type: 'fell', tree, x: 1, z: 0 });
       kim.connection.send({ type: 'take', tree, x: 1, z: 0 });
     }
+    kim.connection.send(storageAt(3)); // village d'un autre : refusé
+    // Coop avec un nouveau venu qui a son propre village.
+    const zoe = await join('Zoe');
+    zoe.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    zoe.connection.send({ type: 'coop-request', to: id });
+    await until(() => kim.received.some((m) => m.type === 'coop-request'));
+    kim.connection.send({ type: 'coop-answer', from: zoe.connection.welcome.id, accept: true });
+    await until(() => zoe.received.some((m) => m.type === 'coop'));
+    const dan = founder;
+    dan.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    dan.connection.send({ type: 'coop-leave' });
+    kim.connection.send({ type: 'coop-leave' });
+    await until(() => kim.received.some((m) => m.type === 'coop' && m.pairs.length === 0));
+    kim.connection.send({ type: 'coop-request', to: dan.connection.welcome.id });
+    await until(() => dan.received.some((m) => m.type === 'coop-request'));
+    dan.connection.send({ type: 'coop-answer', from: id, accept: true });
+    await until(() => kim.received.some((m) => m.type === 'coop' && m.pairs.length === 1));
     kim.connection.send(storageAt(3));
     await until(() => kim.received.some((m) => m.type === 'built' && m.construction.kind === 'storage'));
     const built = kim.received.find((m) => m.type === 'built' && m.construction.kind === 'storage');
@@ -107,6 +142,95 @@ describe('serveur de partie', () => {
     expect(kim.received).toContainEqual({ type: 'spent', player: id, carried: 3, stocks: [] });
   });
 
+  it('déplace un bâtiment de son village, pas celui d’un autre', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const oto = await join('Oto');
+    const pia = await join('Pia');
+    for (const p of [oto, pia]) p.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    oto.connection.send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    await until(() => pia.received.some((m) => m.type === 'built'));
+    pia.connection.send({ type: 'move', id: 1, points: [[5, 5], [5, 4]] }); // pas à elle
+    oto.connection.send({ type: 'move', id: 1, points: [[40, 40], [40, 39]] }); // trop loin
+    oto.connection.send({ type: 'move', id: 1, points: [[6, 0], [5, 0]] });
+    await until(() => pia.received.some((m) => m.type === 'moved'));
+    expect(pia.received.filter((m) => m.type === 'moved')).toHaveLength(1);
+    expect((await join('Rui')).connection.welcome.constructions[0].points).toEqual([[6, 0], [5, 0]]);
+  });
+
+  it('fait pousser un champ puis le récolte', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0, growthScale: 0.004 });
+    const sam = await join('Sam');
+    const id = sam.connection.welcome.id;
+    const send = sam.connection.send;
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    send({ type: 'build', kind: 'field', points: [[6, 0], [6, -1]] });
+    send({ type: 'sow', id: 2, crop: 'wheat' });
+    send({ type: 'harvest', id: 2 }); // trop tôt
+    send({ type: 'erase', id: 2 }); // semé : refusé
+    await until(() => sam.received.some((m) => m.type === 'sown'));
+    const late = await join('Tia');
+    expect(late.connection.welcome.constructions[1]).toMatchObject({ kind: 'field', crop: 'wheat' });
+
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    send({ type: 'harvest', id: 2 });
+    await until(() => sam.received.some((m) => m.type === 'harvested' && m.player === id && m.amount === 4));
+    expect(sam.received.filter((m) => m.type === 'harvested')).toHaveLength(1);
+    expect(sam.received.some((m) => m.type === 'erase')).toBe(false);
+  });
+
+  it('donne un métier aux habitants et limite la place des entrepôts', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const lea = await join('Lea');
+    const send = lea.connection.send;
+    const built = () => lea.received.flatMap((m) => (m.type === 'built' ? [m.construction] : []));
+    const stocks = () => lea.received.flatMap((m) => (m.type === 'stored' ? [m.stock] : []));
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    // 6 bois pour l'entrepôt, 8 pour la maison.
+    for (let tree = 0; tree < 5; tree++) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+      if (tree === 1) send({ type: 'build', kind: 'storage', points: [[6, 0], [6, -1]] });
+    }
+    send({ type: 'build', kind: 'house', points: [[-6, 0], [-6, -1]] });
+    await until(() => built().length === 3);
+    const [, storage, house] = built();
+    expect(house.jobs).toEqual(['idle', 'idle']);
+
+    // Sans métier, un habitant ne fait rien ; bûcheron, il remplit l'entrepôt jusqu'à 40.
+    const cut = (tree: number) => {
+      send({ type: 'work', id: house.id, resident: 0, action: 'fell', target: tree });
+      send({ type: 'work', id: house.id, resident: 0, action: 'deliver', target: storage.id });
+    };
+    cut(100);
+    send({ type: 'job', id: house.id, resident: 0, job: 'lumberjack' });
+    for (let tree = 101; tree <= 116; tree++) cut(tree);
+    await until(() => stocks().length === 16);
+    expect(stocks().at(-1)).toBe(40);
+
+    send({ type: 'job', id: house.id, resident: 1, job: 'storekeeper' });
+    cut(117);
+    await until(() => stocks().at(-1) === 43);
+  });
+
+  it('laisse refuser une demande de coop', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const ana = await join('Ana');
+    const ben = await join('Ben');
+    const [a, b] = [ana.connection.welcome.id, ben.connection.welcome.id];
+    ana.connection.send({ type: 'coop-answer', from: b, accept: true }); // sans demande : ignoré
+    ana.connection.send({ type: 'coop-request', to: b });
+    await until(() => ben.received.some((m) => m.type === 'coop-request' && m.from === a));
+    ben.connection.send({ type: 'coop-answer', from: a, accept: false });
+    await until(() => ana.received.some((m) => m.type === 'coop-refused' && m.by === b));
+    expect((await join('Cid')).connection.welcome.coop).toEqual([]);
+  });
+
   it('fait payer les clôtures et repousser les arbres dont la souche reste', async () => {
     await server.close();
     server = await startServer({ seed: 42, root: '.', port: 0, regrowSeconds: 0.4 });
@@ -114,6 +238,7 @@ describe('serveur de partie', () => {
     const id = max.connection.welcome.id;
     const send = max.connection.send;
     send({ type: 'state', x: 30, z: 30, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[25, 30], [25, 29]] });
     const fence: [number, number][] = [[30, 30], [33, 30]];
     send({ type: 'build', kind: 'fence', points: fence }); // sans bois en poche ni en stock à proximité
     for (const tree of [40, 41]) send({ type: 'fell', tree, x: 31, z: 30 });

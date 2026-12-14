@@ -1,0 +1,104 @@
+// Les métiers des habitants, et leur routine : aller travailler, puis rapporter.
+import type { Construction } from './constructions';
+import type { RoadPoint } from './roads';
+
+export type Job = 'idle' | 'farmer' | 'lumberjack' | 'storekeeper';
+
+export const JOB_NAMES: Record<Job, string> = {
+  idle: 'Sans métier',
+  farmer: 'Fermier',
+  lumberjack: 'Bûcheron',
+  storekeeper: 'Magasinier',
+};
+
+/** Bois qu'un entrepôt peut contenir, sans et avec un magasinier. */
+export const STORAGE_CAPACITY = 40;
+export const KEPT_CAPACITY = 100;
+
+export const WORKER_SPEED = 2.2;
+/** Distance à partir de laquelle on est arrivé. */
+const ARRIVED = 0.3;
+/** Au-delà, le trajet est jugé impossible (bloqué par un obstacle) et abandonné. */
+const GIVE_UP = 45;
+
+export function storageCapacity(kept: boolean): number {
+  return kept ? KEPT_CAPACITY : STORAGE_CAPACITY;
+}
+
+/** Bois qu'on peut encore déposer. */
+export function roomIn(stock: number, kept: boolean): number {
+  return Math.max(0, storageCapacity(kept) - stock);
+}
+
+/**
+ * Un entrepôt est tenu s'il y a assez de magasiniers : ils prennent les
+ * entrepôts dans l'ordre de leur construction. `allied` : propriétaires qui
+ * partagent ce village. Le serveur fait le même calcul.
+ */
+export function isKept(storage: number, constructions: readonly Construction[], allied: (owner?: number) => boolean): boolean {
+  const ours = constructions.filter((c) => allied(c.owner));
+  const storages = ours.filter((c) => c.kind === 'storage').map((c) => c.id).sort((a, b) => a - b);
+  const keepers = ours.flatMap((c) => (c.kind === 'house' ? (c.jobs ?? []) : [])).filter((job) => job === 'storekeeper').length;
+  const rank = storages.indexOf(storage);
+  return rank >= 0 && rank < keepers;
+}
+
+export interface Task {
+  at: RoadPoint;
+  /** Durée du travail sur place, en secondes. */
+  seconds: number;
+  /** Faux quand la cible n'a plus lieu d'être (arbre déjà abattu, champ récolté…). */
+  stillValid(): boolean;
+  /** Effet du travail terminé. Renvoie le lieu où rapporter la récolte, ou `null`. */
+  complete(): { at: RoadPoint; deliver(): void } | null;
+}
+
+export type Activity =
+  | { phase: 'idle' }
+  | { phase: 'going'; task: Task; elapsed: number }
+  | { phase: 'working'; task: Task; left: number }
+  | { phase: 'returning'; at: RoadPoint; deliver(): void; elapsed: number };
+
+export interface Worker {
+  x: number;
+  z: number;
+  activity: Activity;
+}
+
+export interface WorkerWorld {
+  /** Prochain travail pour cet ouvrier, ou `null` s'il n'y a rien à faire. */
+  nextTask(worker: Worker): Task | null;
+  /** Fait marcher l'ouvrier vers `to` en tenant compte des obstacles. */
+  walk(from: Worker, to: RoadPoint, dt: number): { x: number; z: number };
+}
+
+/** Avance la routine d'un ouvrier de `dt` secondes. */
+export function stepWorker(worker: Worker, world: WorkerWorld, dt: number): Worker {
+  const { activity } = worker;
+  const near = ([x, z]: RoadPoint) => Math.hypot(x - worker.x, z - worker.z) <= ARRIVED;
+  const rest: Worker = { ...worker, activity: { phase: 'idle' } };
+
+  if (activity.phase === 'idle') {
+    const task = world.nextTask(worker);
+    return task ? { ...worker, activity: { phase: 'going', task, elapsed: 0 } } : worker;
+  }
+  if (activity.phase === 'working') {
+    if (!activity.task.stillValid()) return rest;
+    const left = activity.left - dt;
+    if (left > 0) return { ...worker, activity: { ...activity, left } };
+    const result = activity.task.complete();
+    return result ? { ...worker, activity: { phase: 'returning', ...result, elapsed: 0 } } : rest;
+  }
+
+  if (activity.phase === 'going') {
+    if (!activity.task.stillValid() || activity.elapsed > GIVE_UP) return rest;
+    if (near(activity.task.at)) return { ...worker, activity: { phase: 'working', task: activity.task, left: activity.task.seconds } };
+    return { ...world.walk(worker, activity.task.at, dt), activity: { ...activity, elapsed: activity.elapsed + dt } };
+  }
+
+  if (near(activity.at) || activity.elapsed > GIVE_UP) {
+    if (near(activity.at)) activity.deliver();
+    return rest;
+  }
+  return { ...world.walk(worker, activity.at, dt), activity: { ...activity, elapsed: activity.elapsed + dt } };
+}

@@ -5,6 +5,7 @@ import type { Camera } from '@babylonjs/core/Cameras/camera';
 import { Matrix } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
 import type { RoadPoint } from './game/roads';
+import { FARM_REACH } from './game/farming';
 import { distanceToFootprint, footprint, STORE_REACH } from './game/storage';
 import type { Terrain } from './game/terrain';
 import type { Tree } from './game/trees';
@@ -27,6 +28,9 @@ interface ActionOptions {
   /** Vrai si l'arbre abattu a encore sa souche. */
   hasStump(index: number): boolean;
   storages(): readonly { id: number; points: RoadPoint[] }[];
+  fields(): readonly { id: number; points: RoadPoint[] }[];
+  /** Semer ou récolter : renvoie le message à afficher. */
+  farm(id: number): string | null;
   carried(): number;
   player(): { x: number; z: number };
   /** Faux quand la souris sert à autre chose (menu construction ouvert). */
@@ -37,7 +41,11 @@ interface ActionOptions {
   fell(index: number): void;
   take(index: number): void;
   uproot(index: number): void;
-  store(id: number): void;
+  /** Dépose ce qui rentre, et renvoie le message à afficher. */
+  store(id: number): string;
+  /** Nos maisons, et l\'ouverture de leur panneau. */
+  houses(): readonly { id: number; points: RoadPoint[] }[];
+  openHouse(id: number): void;
 }
 
 export interface Actions {
@@ -45,8 +53,8 @@ export interface Actions {
 }
 
 interface Target {
-  kind: 'tree' | 'stump' | 'logs' | 'storage';
-  /** Numéro d'arbre, ou identifiant d'entrepôt. */
+  kind: 'tree' | 'stump' | 'logs' | 'storage' | 'field' | 'house';
+  /** Numéro d'arbre, ou identifiant d'entrepôt ou de champ. */
   key: number;
   inReach: boolean;
   distance: number;
@@ -54,8 +62,8 @@ interface Target {
 
 export function createActions(options: ActionOptions): Actions {
   const { scene, camera, canvas, terrain, trees, standing, hasLogs, storages, carried, player, enabled } = options;
-  const { hasStump, uproot } = options;
-  const { swing, shake, fell, take, store } = options;
+  const { hasStump, uproot, fields, farm } = options;
+  const { swing, shake, fell, take, store, houses, openHouse } = options;
   const message = document.querySelector<HTMLElement>('#message')!;
   let messageTime = 0;
   const say = (text: string) => {
@@ -96,6 +104,14 @@ export function createActions(options: ActionOptions): Actions {
       const area = footprint(points);
       consider('storage', id, area.x, area.z, 2.1, 3, distanceToFootprint(area, from.x, from.z) <= STORE_REACH);
     }
+    for (const { id, points } of houses()) {
+      const area = footprint(points, 'house');
+      consider('house', id, area.x, area.z, 2.4, 3.8, distanceToFootprint(area, from.x, from.z) <= STORE_REACH);
+    }
+    for (const { id, points } of fields()) {
+      const area = footprint(points, 'field');
+      consider('field', id, area.x, area.z, 2, 0.5, distanceToFootprint(area, from.x, from.z) <= FARM_REACH);
+    }
     trees.forEach((tree, index) => {
       const near = Math.hypot(tree.x - from.x, tree.z - from.z);
       if (standing(index)) consider('tree', index, tree.x, tree.z, tree.scale * 1.2, tree.scale * 7, near <= CHOP_REACH);
@@ -129,15 +145,19 @@ export function createActions(options: ActionOptions): Actions {
       return;
     }
     holding = false;
-    if (target.kind === 'logs') {
+    if (target.kind === 'house') {
+      openHouse(target.key);
+    } else if (target.kind === 'field') {
+      const text = farm(target.key);
+      if (text) say(text);
+    } else if (target.kind === 'logs') {
       if (carried() + LOGS_PER_TREE > CARRY_MAX) return say('Tu es trop chargé : dépose ton bois à l’entrepôt.');
       say(`+${LOGS_PER_TREE} bois`);
       take(target.key);
     } else if (carried() === 0) {
       say('Tu ne portes pas de bois.');
     } else {
-      say(`${carried()} bois déposé(s) à l’entrepôt`);
-      store(target.key);
+      say(store(target.key));
     }
   };
 

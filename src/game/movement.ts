@@ -3,7 +3,7 @@ import { MAP_SIZE } from './core';
 import { currentAt } from './rivers';
 import { TREE_RADIUS } from './trees';
 import type { Road } from './roads';
-import { pushOutOfStorages } from './storage';
+import { pushOutOfStorages, type Building } from './storage';
 import type { World } from './world';
 
 export const PLAYER_SPEED = 6;
@@ -33,7 +33,7 @@ export function movePlayer(
     rivers,
     fences = [],
     storages = [],
-  }: Pick<World, 'trees' | 'rivers'> & { fences?: readonly Road[]; storages?: readonly Road[] },
+  }: Pick<World, 'trees' | 'rivers'> & { fences?: readonly Road[]; storages?: readonly Building[] },
 ): PlayerState {
   const length = Math.hypot(input.x, input.z);
   const current = currentAt(rivers, player.x, player.z);

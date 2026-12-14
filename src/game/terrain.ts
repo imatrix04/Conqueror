@@ -28,7 +28,7 @@ function smoothstep(from: number, to: number, value: number): number {
 }
 
 /** Bruit « de valeurs » : des hauteurs au hasard, reliées en douceur. */
-function createNoise(random: () => number): (x: number, z: number) => number {
+export function createNoise(random: () => number): (x: number, z: number) => number {
   const size = 64;
   const values = Array.from({ length: size * size }, random);
   const at = (i: number, j: number) => values[(((j % size) + size) % size) * size + (((i % size) + size) % size)];

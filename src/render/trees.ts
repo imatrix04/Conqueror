@@ -1,6 +1,7 @@
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
+import { CreateIcoSphere } from '@babylonjs/core/Meshes/Builders/icoSphereBuilder';
 import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh';
 import '@babylonjs/core/Meshes/instancedMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -14,7 +15,9 @@ const TREE_HEIGHT = 1.9;
 const TREE_WIDTH = 1.15;
 /** Opacité d'un arbre qui cache le personnage. */
 const FADED = 0.22;
-const FOLIAGE_COLORS = ['#2f7040', '#3d8245', '#25603f'];
+const PINE_COLORS = ['#2f7040', '#3d8245', '#25603f'];
+/** Feuillus : deux verts tendres, et de rares têtes dorées. */
+const LEAF_COLORS = ['#5f9c3a', '#7dab3b', '#d09a35'];
 
 export interface PlantedTree extends Tree {
   /** Hauteur du sol au pied de l'arbre. */
@@ -32,6 +35,39 @@ export interface Forest {
   shake(index: number): void;
   /** Fait basculer une copie de l'arbre, à l'opposé de `away`. */
   fell(index: number, away: number): void;
+}
+
+/** Houppier rond : quelques boules à facettes fusionnées. */
+function createCrown(scene: Scene, name: string, material: StandardMaterial): Mesh {
+  const blobs = [
+    { size: 2.1, x: 0, y: 1.8, z: 0 },
+    { size: 1.45, x: 0.62, y: 1.45, z: 0.2 },
+    { size: 1.35, x: -0.55, y: 1.55, z: -0.35 },
+    { size: 1.4, x: -0.1, y: 2.6, z: 0.15 },
+  ];
+  const spheres = blobs.map(({ size, x, y, z }, i) => {
+    const sphere = CreateIcoSphere('blob', { radius: size / 2, subdivisions: 2, flat: true }, scene);
+    sphere.position.set(x, y, z);
+    // Un peu aplaties, pour ne pas ressembler à des billes.
+    sphere.scaling.y = 0.82;
+    sphere.rotation.y = i * 1.3;
+    return sphere;
+  });
+  const crown = Mesh.MergeMeshes(spheres, true)!;
+  crown.name = name;
+  crown.material = material;
+  return crown;
+}
+
+/** Valeur entre 0 et 1, toujours la même pour un même endroit. */
+const chance = (x: number, z: number) => Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+
+/** Quel feuillage pour cet arbre : les feuillus poussent en bosquets. */
+function foliageOf({ x, z }: Tree): number {
+  const grove = Math.sin(x / 13) + Math.cos(z / 11) + Math.sin((x + z) / 23);
+  const roll = chance(x, z);
+  if (grove < 0.7) return Math.floor(roll * PINE_COLORS.length);
+  return PINE_COLORS.length + (roll > 0.9 ? 2 : roll > 0.45 ? 1 : 0);
 }
 
 /** Trois cônes à sept pans, chacun tourné, fusionnés en un seul maillage. */
@@ -53,15 +89,16 @@ function createFoliage(scene: Scene, name: string, material: StandardMaterial): 
 }
 
 export function createTrees(scene: Scene, trees: readonly PlantedTree[], shadows: ShadowGenerator): Forest {
-  // Des modèles (un tronc, trois teintes de feuillage) réutilisés pour chaque arbre.
+  // Des modèles (un tronc, quelques feuillages) réutilisés pour chaque arbre.
   const trunk = CreateCylinder('trunk', { height: 1.2, diameterTop: 0.32, diameterBottom: 0.55, tessellation: 6 }, scene);
   trunk.position.y = 0.6;
   trunk.bakeCurrentTransformIntoVertices();
   facet(trunk, flatMaterial(scene, 'bark', '#7a5232'));
 
-  const foliages = FOLIAGE_COLORS.map((color, i) =>
-    createFoliage(scene, `foliage${i}`, flatMaterial(scene, `leaves${i}`, color)),
-  );
+  const foliages = [
+    ...PINE_COLORS.map((color, i) => createFoliage(scene, `pine${i}`, flatMaterial(scene, `needles${i}`, color))),
+    ...LEAF_COLORS.map((color, i) => createCrown(scene, `crown${i}`, flatMaterial(scene, `leaves${i}`, color))),
+  ];
   const sources = [trunk, ...foliages];
   for (const source of sources) {
     source.isVisible = false;
@@ -72,7 +109,7 @@ export function createTrees(scene: Scene, trees: readonly PlantedTree[], shadows
   shadows.transparencyShadow = true;
 
   const planted = trees.map((tree, i) => {
-    const models = [trunk, foliages[i % foliages.length]];
+    const models = [trunk, foliages[foliageOf(tree)]];
     const parts = models.map((source) => {
       const part = source.createInstance(`${source.name}-${i}`);
       // Un peu enfoncé pour ne pas flotter sur les pentes.

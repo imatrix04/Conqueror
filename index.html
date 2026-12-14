@@ -4,73 +4,103 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:" />
     <title>Conqueror</title>
-    <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #a6cdea; }
-      canvas { display: block; width: 100%; height: 100%; outline: none; }
-      #help { position: fixed; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 6px;
-              background: rgba(0, 0, 0, 0.5); color: #fff; font: 13px system-ui, sans-serif; }
-      [hidden] { display: none !important; }
-      .overlay { position: fixed; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
-                 font: 15px system-ui, sans-serif; color: #fff; }
-      .panel { width: 300px; max-height: 90vh; overflow: auto; padding: 24px; border-radius: 12px;
-               background: rgba(20, 30, 38, 0.85); display: flex; flex-direction: column; gap: 12px; }
-      .panel h1 { margin: 0; text-align: center; font-size: 28px; }
-      .panel label, .panel form { display: flex; flex-direction: column; gap: 6px; }
-      .panel input, .panel button { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 0;
-                                    border-radius: 6px; font: inherit; }
-      .panel button { background: #6fa846; color: #fff; font-weight: 600; cursor: pointer; }
-      .panel button:disabled { opacity: 0.5; cursor: wait; }
-      .panel hr { width: 100%; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.25); }
-      #error { margin: 0; color: #ffb4a8; }
-      #error:empty { display: none; }
-      #roster { position: fixed; right: 12px; top: 12px; z-index: 1; padding: 8px 12px; border-radius: 6px;
-                background: rgba(0, 0, 0, 0.5); color: #fff; font: 13px system-ui, sans-serif; }
-      #roster .title { margin-top: 8px; opacity: 0.7; }
-      #roster .address { font-weight: 600; user-select: text; }
-      .name-tag { position: fixed; left: 0; top: 0; pointer-events: none; white-space: nowrap; color: #fff;
-                  font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
-      #build { position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); padding: 12px 16px;
-               border-radius: 10px; background: rgba(20, 30, 38, 0.85); color: #fff; font: 14px system-ui, sans-serif;
-               display: flex; flex-direction: column; align-items: center; gap: 8px; white-space: nowrap; }
-      #build .tools { display: flex; gap: 8px; }
-      #build button { padding: 8px 14px; border: 2px solid transparent; border-radius: 6px; background: #46545e;
-                      color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-      #build button.active { background: #9a7147; border-color: #ffe2b8; }
-      #build small { opacity: 0.75; }
-      #message { position: fixed; left: 50%; top: 16px; z-index: 1; transform: translateX(-50%); padding: 8px 14px;
-                 border-radius: 8px; background: rgba(20, 30, 38, 0.85); color: #fff; font: 600 14px system-ui, sans-serif;
-                 white-space: nowrap; pointer-events: none; }
-      #wood { position: fixed; left: 12px; top: 12px; z-index: 1; padding: 8px 12px; border-radius: 6px;
-              background: rgba(0, 0, 0, 0.5); color: #fff; font: 600 14px system-ui, sans-serif; }
-    </style>
+    <link rel="stylesheet" href="/src/ui.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="help" hidden>ZQSD ou flèches : se déplacer · Molette : zoom · Clic molette maintenu : tourner · B : construction · Clic : couper, ramasser, déposer</div>
+    <div id="help" hidden><kbd>ZQSD</kbd> se déplacer <kbd>Molette</kbd> zoom, maintenue : tourner <kbd>B</kbd> construire <kbd>Clic</kbd> couper, ramasser, déposer, cultiver</div>
     <div id="roster" hidden></div>
     <div id="message" hidden></div>
+    <div id="coop-request" hidden>
+      <p id="coop-question"></p>
+      <button id="coop-accept" type="button">Accepter</button>
+      <button id="coop-refuse" type="button">Refuser</button>
+    </div>
     <div id="wood" hidden></div>
+    <div id="food" hidden></div>
+    <div id="house" hidden></div>
+    <div id="sow" hidden>
+      <strong>Semer</strong>
+      <button type="button" data-crop="wheat"><kbd>1</kbd> Blé <span>90 s · +4</span></button>
+      <button type="button" data-crop="potato"><kbd>2</kbd> Patates <span>2 min · +6</span></button>
+      <small>Échap pour annuler</small>
+    </div>
     <div id="build" hidden>
-      <strong>Construction</strong>
+      <header>
+        <strong>Construction</strong>
+        <span id="build-wood"></span>
+        <small><kbd>B</kbd> ou <kbd>Échap</kbd> pour fermer</small>
+      </header>
       <div class="tools">
-        <button type="button" data-tool="road">Route en terre</button>
-        <button type="button" data-tool="fence">Clôture en bois</button>
-        <button type="button" data-tool="storage">Entrepôt à bois (6 bois)</button>
-        <button type="button" data-tool="erase">Effacer</button>
+        <button type="button" data-tool="townhall">
+          <kbd>1</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#7a5232" d="M9 25h30v17H9z"/><path stroke="#4a2f1c" stroke-width="2" d="M9 30h30M9 36h30"/><path fill="#2a1c12" d="M20 42V31h8v11z"/><path fill="#c9a74f" d="M2 28L15 9h18l13 19-4 2-3-2-4 3-4-3-4 3-3-3-4 3-4-3-4 3-4-3-3 2z"/><path stroke="#4a2f1c" stroke-width="2.5" stroke-linecap="round" d="M13 5l6 8M19 5l-6 8M29 5l6 8M35 5l-6 8"/></svg>
+          <b>Hôtel de ville</b>
+          <span>Un par ville</span>
+        </button>
+        <button type="button" data-tool="road">
+          <kbd>2</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6fa843" d="M4 8h40v32H4z"/><path fill="#b08857" d="M17 40c-4-12 18-18 10-32h9c9 15-12 20-7 32z"/><path stroke="#e8d3a8" stroke-width="2" stroke-dasharray="4 4" fill="none" d="M23 38c-3-12 16-19 9-28"/></svg>
+          <b>Route</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="fence">
+          <kbd>3</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#c08a52" d="M5 18h38v5H5zM5 29h38v5H5z"/><path fill="#8a5d36" d="M8 13l3-4 3 4v28H8zM21 13l3-4 3 4v28h-6zM34 13l3-4 3 4v28h-6z"/></svg>
+          <b>Clôture</b>
+          <span>1 bois / 2 travées</span>
+        </button>
+        <button type="button" data-tool="storage">
+          <kbd>4</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#b39366" d="M9 22h30v20H9z"/><path fill="#5e3d25" d="M9 22h4v20H9zM35 22h4v20h-4z"/><path fill="#c4583e" d="M3 23L24 7l21 16-3 4-18-13L6 27z"/><g fill="#d9b078" stroke="#7a5232" stroke-width="2"><circle cx="19" cy="37" r="4"/><circle cx="29" cy="37" r="4"/><circle cx="24" cy="29" r="4"/></g></svg>
+          <b>Entrepôt</b>
+          <span>6 bois</span>
+        </button>
+        <button type="button" data-tool="field">
+          <kbd>5</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6d4a2c" d="M4 26h40v16H4z"/><path stroke="#8a623a" stroke-width="3" d="M4 30h40M4 37h40"/><path stroke="#dcae3c" stroke-width="2.5" fill="none" d="M11 30V12M24 30V9M37 30V12"/><path fill="#f0cb5a" d="M8 8h6v9H8zM21 5h6v9h-6zM34 8h6v9h-6z"/></svg>
+          <b>Champ</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="house">
+          <kbd>6</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#dccba5" d="M10 25h28v17H10z"/><path fill="#b8923f" d="M4 27L24 8l20 19-4 3-16-15L8 30z"/><path fill="#8f8a80" d="M32 9h6v11l-6-6z"/><path fill="#5e3d25" d="M15 31h8v11h-8zM28 30h7v7h-7z"/></svg>
+          <b>Maison</b>
+          <span>8 bois</span>
+        </button>
+        <button type="button" data-tool="move">
+          <kbd>7</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#ffd98a" d="M24 4l8 9h-5v8h8v-5l9 8-9 8v-5h-8v8h5l-8 9-8-9h5v-8h-8v5l-9-8 9-8v5h8v-8h-5z"/></svg>
+          <b>Déplacer</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="erase">
+          <kbd>8</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#e8675a" d="M28 8l13 13-17 17H14l-7-7z"/><path fill="#f4f1e4" d="M7 31l9-9 13 13-3 3H14z"/><path stroke="#f4f1e4" stroke-width="3" stroke-linecap="round" d="M27 41h15"/></svg>
+          <b>Effacer</b>
+          <span>Gratuit</span>
+        </button>
       </div>
-      <small id="build-hint"></small>
-      <small>B ou Échap pour fermer</small>
+      <p id="build-hint"></p>
     </div>
     <div id="menu" class="overlay" hidden>
+      <svg class="scenery" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle cx="1230" cy="185" r="74" fill="#ffe9ad"/><circle cx="1230" cy="185" r="112" fill="#ffe9ad" opacity=".28"/><g fill="#fff" opacity=".75"><path d="M200 190l40-30 46 4 30-24 52 12 24 30 44 8z"/><path d="M930 110l30-22 40 2 24-18 40 10 20 22 30 6z"/></g><path fill="#7fa3b8" d="M0 520L180 430L330 500L520 370L700 500L900 420L1080 510L1270 360L1450 480L1600 420L1600 900L0 900Z"/><path fill="#eef5f8" d="M520 370l52 38-30-6-22 18-20-14-28 12zM1270 360l50 33-28-4-20 16-18-16-30 14z"/><path fill="#5d8f5a" d="M0 590L240 540L480 610L760 560L1040 625L1320 545L1600 600L1600 900L0 900Z"/><path fill="#3f7350" d="M518 559l13 25h-27zM518 573l18 25h-36zM518 585l22 26h-43zM116 504l17 31h-34zM116 521l22 31h-45zM116 536l27 32h-54zM93 504l17 31h-33zM93 520l22 31h-44zM93 535l27 32h-54zM694 521l13 23h-25zM694 533l17 23h-34zM694 545l21 24h-41zM679 498l19 36h-39zM679 517l26 36h-51zM679 535l31 37h-63zM357 519l18 33h-35zM357 537l23 33h-47zM357 553l29 34h-57zM923 551l16 29h-31zM923 567l21 29h-41zM923 581l25 30h-50zM75 500l20 36h-39zM75 520l26 36h-52zM75 538l32 38h-64zM231 493l13 24h-26zM231 506l17 24h-35zM231 518l21 25h-42zM1306 503l14 25h-27zM1306 517l18 25h-36zM1306 529l22 26h-44zM1022 568l15 28h-31zM1022 583l20 28h-41zM1022 597l25 30h-50zM100 520l13 23h-25zM100 533l17 23h-33zM100 545l20 24h-41zM1089 552l16 29h-32zM1089 568l21 29h-42zM1089 582l26 31h-51zM937 541l16 30h-32zM937 557l21 30h-43zM937 571l26 31h-52zM1271 489l18 34h-37zM1271 507l24 34h-48zM1271 524l30 35h-59zM919 544l17 31h-34zM919 561l22 31h-44zM919 576l27 32h-54zM1167 546l15 27h-29zM1167 561l19 27h-39zM1167 574l24 28h-47zM189 500l16 29h-32zM189 515l21 29h-42zM189 530l26 30h-51zM243 474l16 30h-33zM243 491l22 30h-44zM243 506l27 32h-53zM1069 550l19 35h-38zM1069 569l25 35h-50zM1069 587l30 36h-61zM1401 512l15 27h-30zM1401 527l20 27h-39zM1401 541l24 29h-48zM951 542l17 32h-35zM951 560l23 32h-46zM951 575l28 33h-56zM1344 476l20 38h-41zM1344 496l27 38h-54zM1344 515l33 39h-66zM1063 579l13 23h-25zM1063 591l17 23h-33zM1063 603l20 24h-41zM1035 554l21 39h-42zM1035 575l28 39h-55zM1035 595l34 40h-68zM455 551l16 29h-31zM455 567l21 29h-41zM455 581l25 30h-50zM36 519l16 30h-32zM36 535l21 30h-43zM36 550l26 31h-52zM187 512l13 23h-25zM187 525l17 23h-33zM187 537l20 24h-41zM207 495l14 26h-29zM207 509l19 26h-38zM207 522l23 27h-46zM1394 514l13 24h-26zM1394 527l17 24h-34zM1394 539l21 25h-41zM879 522l20 37h-40zM879 542l26 37h-53zM879 560l32 38h-64zM1382 505l15 27h-29zM1382 519l19 27h-39zM1382 533l24 28h-47zM574 530l20 37h-40zM574 550l26 37h-53zM574 568l32 38h-64zM241 488l14 25h-27zM241 502l18 25h-36zM241 514l22 26h-44zM373 522l16 30h-33zM373 539l22 30h-43zM373 554l26 32h-53zM420 550l12 22h-24zM420 562l16 22h-32zM420 573l20 23h-39zM591 538l17 32h-34zM591 555l23 32h-45zM591 570l28 33h-55zM1105 550l17 31h-33zM1105 566l22 31h-44zM1105 582l27 32h-54zM1082 577l13 23h-25zM1082 589l17 23h-33zM1082 601l20 24h-41zM1248 500l20 37h-40zM1248 519l26 37h-53zM1248 538l32 38h-64zM628 521l16 29h-31zM628 537l21 29h-41zM628 551l25 30h-50zM1015 568l13 23h-25zM1015 580l17 23h-33zM1015 592l20 24h-41zM334 518l14 25h-27zM334 531l18 25h-36zM334 544l22 26h-44zM84 525l12 22h-24zM84 537l16 22h-32zM84 548l20 23h-39zM162 494l15 28h-31zM162 509l20 28h-41zM162 523l25 29h-49zM1399 492l18 32h-35zM1399 509l23 32h-46zM1399 525l28 34h-57z"/><path fill="#76a945" d="M0 690L260 660L520 735L800 770L1100 720L1360 670L1600 700L1600 900L0 900Z"/><path fill="#4aa6cf" d="M812 769C760 800 900 820 840 850S700 875 690 900H900C930 870 1010 850 960 825S850 795 828 769Z"/><path fill="#2f6b41" d="M91 541l37 68h-74zM91 578l49 68h-97zM91 611l59 71h-119zM34 517l48 88h-95zM34 565l63 88h-126zM34 609l77 91h-153zM185 514l40 73h-79zM185 553l52 73h-105zM185 590l64 76h-128zM25 547l37 68h-73zM25 584l48 68h-97zM25 618l59 70h-118zM345 555l33 60h-66zM345 588l43 60h-87zM345 618l53 63h-106zM398 542l41 75h-81zM398 583l54 75h-108zM398 621l66 78h-131zM219 556l30 55h-60zM219 585l40 55h-79zM219 613l48 57h-96zM411 528l48 88h-96zM411 576l63 88h-127zM411 620l77 92h-154zM95 535l37 69h-74zM95 572l49 69h-98zM95 607l60 71h-120zM320 531l41 75h-81zM320 571l54 75h-108zM320 609l66 78h-131zM125 555l34 63h-68zM125 589l45 63h-90zM125 621l55 65h-110zM413 532l48 88h-95zM413 579l63 88h-126zM413 623l77 91h-154zM340 510l45 83h-90zM340 555l60 83h-120zM340 596l73 87h-146zM208 521l37 68h-74zM208 558l49 68h-98zM208 592l60 71h-119zM-8 565l35 65h-71zM-8 600l47 65h-93zM-8 633l57 68h-114zM285 480l50 92h-100zM285 530l66 92h-132zM285 575l80 96h-161z"/><path fill="#2f6b41" d="M1592 518l51 93h-101zM1592 569l67 93h-134zM1592 615l81 97h-163zM1340 543l34 63h-68zM1340 577l45 63h-90zM1340 609l55 65h-110zM1267 566l34 62h-67zM1267 599l45 62h-89zM1267 631l54 65h-109zM1576 520l47 87h-95zM1576 567l63 87h-125zM1576 611l76 91h-153zM1467 502l46 86h-93zM1467 549l61 86h-123zM1467 592l75 89h-150zM1471 506l49 90h-98zM1471 555l65 90h-129zM1471 600l79 94h-158zM1510 536l40 73h-79zM1510 576l52 73h-105zM1510 612l64 76h-128zM1527 561l36 67h-73zM1527 598l48 67h-96zM1527 631l59 70h-118zM1608 558l38 70h-76zM1608 596l50 70h-100zM1608 631l61 73h-122zM1597 526l45 83h-90zM1597 571l59 83h-119zM1597 612l72 86h-145zM1236 581l33 60h-65zM1236 614l43 60h-86zM1236 644l52 62h-105zM1535 578l32 60h-65zM1535 611l43 60h-86zM1535 640l52 62h-105zM1611 536l43 80h-87zM1611 579l57 80h-115zM1611 619l70 83h-140zM1421 551l32 59h-64zM1421 583l42 59h-85zM1421 612l52 62h-104z"/><path fill="#24523a" d="M242 618l75 138h-150zM242 692l99 138h-198zM242 762l121 144h-242zM231 655l67 123h-134zM231 721l89 123h-177zM231 783l108 129h-216zM201 675l59 108h-117zM201 734l78 108h-155zM201 788l95 113h-189zM52 677l60 110h-119zM52 737l79 110h-158zM52 792l96 115h-193zM43 643l66 122h-133zM43 710l88 122h-176zM43 771l107 127h-214zM225 659l64 118h-128zM225 723l85 118h-169zM225 781l103 123h-206zM133 579l84 156h-169zM133 664l112 156h-223zM133 741l136 162h-272z"/><path fill="#24523a" d="M1607 639l69 128h-139zM1607 708l92 128h-184zM1607 772l112 133h-224zM1497 706l51 95h-103zM1497 758l68 95h-136zM1497 805l83 99h-166zM1401 715l51 94h-102zM1401 766l67 94h-135zM1401 813l82 98h-164zM1398 646l68 126h-137zM1398 715l90 126h-181zM1398 778l110 131h-221zM1506 664l63 116h-126zM1506 727l83 116h-166zM1506 785l101 121h-203zM1506 591l80 147h-160zM1506 671l106 147h-212zM1506 744l129 154h-258zM1507 670l60 111h-120zM1507 730l79 111h-159zM1507 786l97 115h-194z"/></svg>
       <div class="panel">
-        <h1>Conqueror</h1>
-        <label>Ton nom de joueur <input id="name" autocomplete="off" spellcheck="false" /></label>
+        <div class="brand">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <path fill="#9c4a33" stroke="#ffd98a" stroke-width="3" d="M32 4l24 8v18c0 15-10 25-24 30C18 55 8 45 8 30V12z"/>
+            <path fill="#ffd98a" d="M18 42l-2-22 10 9 6-13 6 13 10-9-2 22z"/>
+          </svg>
+          <h1>Conqueror</h1>
+          <p>Jeu de conquête en 3D</p>
+        </div>
+        <label>Ton nom de joueur <input id="name" autocomplete="off" spellcheck="false" placeholder="Comment t'appelle-t-on ?" /></label>
         <button id="host" type="button">Héberger une partie</button>
         <button id="solo" type="button" hidden>Jouer seul (développement)</button>
-        <hr />
+        <div class="separator">ou rejoins un ami</div>
         <form id="join-form">
           <label>Adresse de l'hôte <input id="address" placeholder="192.168.1.12" autocomplete="off" spellcheck="false" /></label>
-          <button id="join">Rejoindre la partie</button>
+          <button id="join" class="secondary">Rejoindre la partie</button>
         </form>
         <p id="error" role="alert"></p>
       </div>

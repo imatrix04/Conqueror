@@ -1,0 +1,129 @@
+/* Menu, barre de construction et informations à l'écran. */
+:root {
+  --ink: #fdf6e3;
+  --panel: rgba(33, 27, 22, 0.9);
+  --edge: #8a6a45;
+  --gold: #ffd98a;
+  --leaf: #6fa846;
+  font-family: system-ui, sans-serif;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: #a6cdea; }
+canvas { display: block; width: 100%; height: 100%; outline: none; }
+[hidden] { display: none !important; }
+
+kbd { display: inline-block; min-width: 1.1em; padding: 1px 6px; border: 1px solid rgba(255, 255, 255, 0.35);
+      border-bottom-width: 3px; border-radius: 5px; font: 600 11px system-ui, sans-serif; text-align: center; }
+
+/* ---- Informations en jeu */
+#help, #roster, #wood, #message { position: fixed; z-index: 1; color: var(--ink); background: var(--panel);
+  border: 2px solid var(--edge); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+#help { left: 12px; bottom: 12px; padding: 7px 12px; font-size: 13px; }
+#help kbd { margin: 0 3px 0 10px; }
+#help kbd:first-child { margin-left: 0; }
+body:has(#build:not([hidden])) #help { display: none; }
+#wood { left: 12px; top: 12px; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px;
+        font-size: 15px; font-weight: 700; }
+/* Une bûche vue en bout. */
+#wood::before { content: ''; width: 22px; height: 22px; border-radius: 50%; border: 3px solid #7a5232;
+  background: radial-gradient(circle, #a9774a 0 2px, #d9b078 3px 5px, #a9774a 6px, #d9b078 7px); }
+#roster { right: 12px; top: 12px; min-width: 130px; padding: 9px 14px; font-size: 13px; }
+#roster div:not([class])::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px;
+  border-radius: 50%; background: var(--leaf); }
+#roster .title { margin-top: 8px; opacity: 0.7; }
+#roster .address { color: var(--gold); font-weight: 700; user-select: text; }
+#message { left: 50%; top: 16px; transform: translateX(-50%); padding: 9px 18px; font-size: 14px; font-weight: 600;
+           white-space: nowrap; pointer-events: none; animation: pop 0.18s ease-out; }
+@keyframes pop { from { opacity: 0; translate: 0 -8px; } }
+.name-tag { position: fixed; left: 0; top: 0; pointer-events: none; white-space: nowrap; color: #fff;
+            font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+
+/* ---- Barre de construction */
+#build { position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); width: max-content;
+         max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px 12px; color: var(--ink);
+         background: var(--panel); border: 2px solid var(--edge); border-radius: 16px;
+         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 10px; }
+#build header { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+#build header strong { font: 700 17px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
+#build-wood { padding: 2px 10px; border-radius: 99px; background: rgba(217, 176, 120, 0.2); font-weight: 700; }
+#build header small { margin-left: auto; opacity: 0.7; }
+#build .tools { display: flex; justify-content: center; gap: 10px; }
+#build button { position: relative; width: 126px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 10px 6px 8px; color: inherit; font: inherit; background: rgba(255, 255, 255, 0.07);
+  border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 12px; cursor: pointer; transition: translate 0.12s, background 0.12s; }
+#build button:hover { translate: 0 -3px; background: rgba(255, 255, 255, 0.14); }
+#build button.active { background: rgba(255, 217, 138, 0.2); border-color: var(--gold);
+                       box-shadow: 0 0 14px rgba(255, 217, 138, 0.35); }
+#build button kbd { position: absolute; top: 6px; left: 6px; opacity: 0.75; }
+#build button svg { width: 46px; height: 46px; }
+#build button b { font-size: 14px; }
+#build button span { font-size: 11px; opacity: 0.75; }
+#build button.poor svg { filter: grayscale(1); opacity: 0.55; }
+#build button.poor span { color: #ff9d8c; opacity: 1; font-weight: 700; }
+#build-hint { margin: 0; max-width: 540px; align-self: center; text-align: center; font-size: 13px; line-height: 1.4;
+              min-height: 1.4em; }
+#build-hint.warn { color: #ff9d8c; font-weight: 600; }
+
+/* ---- Menu */
+.overlay { position: fixed; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
+           color: var(--ink); font-size: 15px; }
+#menu { background: linear-gradient(#6fb1e4, #cfe8f2 55%, #f7e9c4); }
+#lost { background: rgba(10, 14, 18, 0.55); }
+.scenery { position: absolute; inset: 0; width: 100%; height: 100%; }
+.panel { position: relative; box-sizing: border-box; width: 340px; max-height: 94vh; overflow: auto; padding: 22px 28px 24px;
+         background: var(--panel); border: 2px solid var(--edge); border-radius: 18px;
+         box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4); display: flex; flex-direction: column; gap: 12px; }
+.brand { display: flex; flex-direction: column; align-items: center; }
+.brand svg { width: 58px; height: 58px; }
+.brand h1 { margin: 4px 0 0; font: 700 40px/1.1 'Palatino Linotype', Georgia, serif; letter-spacing: 1px;
+            color: var(--gold); text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45); }
+.brand p { margin: 2px 0 6px; font-size: 12px; letter-spacing: 3px; text-transform: uppercase; opacity: 0.65; }
+.panel label, .panel form { display: flex; flex-direction: column; gap: 6px; }
+.panel label { font-size: 13px; font-weight: 600; }
+.panel form { gap: 10px; }
+.panel input, .panel button { box-sizing: border-box; width: 100%; padding: 10px 12px; border-radius: 9px; font: inherit; }
+.panel input { color: #2b2118; background: var(--ink); border: 2px solid transparent; outline: none; }
+.panel input:focus { border-color: var(--gold); }
+.panel button { border: 0; border-bottom: 4px solid #4a7a2c; background: var(--leaf); color: #fff; font-weight: 700;
+                cursor: pointer; }
+.panel button.secondary { background: #9a7147; border-bottom-color: #664829; }
+.panel button:hover { filter: brightness(1.1); }
+.panel button:active { translate: 0 2px; border-bottom-width: 2px; }
+.panel button:focus-visible, #build button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.panel button:disabled { opacity: 0.5; cursor: wait; }
+.separator { display: flex; align-items: center; gap: 10px; font-size: 12px; opacity: 0.7; }
+.separator::before, .separator::after { content: ''; flex: 1; border-top: 1px solid currentColor; opacity: 0.4; }
+#error { margin: 0; text-align: center; color: #ff9d8c; }
+#error:empty { display: none; }
+
+/* Coop : boutons de la liste des joueurs, et demande reçue. */
+#roster button { margin-left: 8px; padding: 2px 8px; border: 0; border-radius: 4px; background: #6fa843;
+                 color: #fff; font: 600 11px system-ui, sans-serif; cursor: pointer; }
+#coop-request { position: fixed; z-index: 3; left: 50%; top: 64px; transform: translateX(-50%); padding: 12px 18px;
+                border-radius: 10px; background: rgba(20, 30, 38, 0.94); color: #fff; text-align: center;
+                font: 14px system-ui, sans-serif; }
+#coop-request p { margin: 0 0 10px; }
+#coop-request button { margin: 0 4px; padding: 7px 16px; border: 0; border-radius: 6px; background: #6fa843;
+                       color: #fff; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+#coop-refuse { background: #9c4a33 !important; }
+
+/* ---- Champs */
+#food, #sow { position: fixed; z-index: 1; color: var(--ink); background: var(--panel); border: 2px solid var(--edge);
+  border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+#food { left: 12px; top: 64px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
+#sow { left: 50%; bottom: 80px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; white-space: nowrap; animation: pop 0.18s ease-out; }
+#sow strong { font: 700 17px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
+#sow button { padding: 8px 14px; color: inherit; font: 700 14px system-ui, sans-serif; cursor: pointer;
+  background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.15); border-radius: 10px; }
+#sow button:hover { border-color: var(--gold); background: rgba(255, 217, 138, 0.2); }
+#sow button span { margin-left: 6px; font-weight: 400; opacity: 0.7; }
+#sow small { opacity: 0.6; }
+
+/* Maison : le métier de chaque habitant. */
+#house { position: fixed; z-index: 2; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 18px;
+         border-radius: 12px; background: rgba(20, 30, 38, 0.94); color: #fff; font: 13px system-ui, sans-serif; }
+#house div { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+#house b { min-width: 88px; }
+#house button { padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; background: rgba(255, 255, 255, 0.1);
+                color: #fff; font: 600 12px system-ui, sans-serif; cursor: pointer; }
+#house button.active { background: rgba(255, 217, 138, 0.25); border-color: #ffd98a; }

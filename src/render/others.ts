@@ -48,7 +48,7 @@ export function createOthers(scene: Scene, shadows: ShadowGenerator, terrain: Te
   const standing: RemoteState = { ...spawn, heading: Math.PI, walking: false };
 
   return {
-    names: () => [...others.values()].map((other) => other.name),
+    list: () => [...others].map(([id, other]) => ({ id, name: other.name })),
     add({ id, name, state }: RemotePlayer) {
       const start = state ?? standing;
       others.set(id, {

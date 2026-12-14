@@ -1,61 +1,117 @@
-// L'entrepôt à bois : son emprise au sol, ce qui l'empêche d'être posé, ses collisions.
+// Les bâtiments (entrepôt, hôtel de ville) et les champs : emprise au sol, obstacles,
+// collisions. Les champs se traversent à pied.
+import type { Kind } from './constructions';
 import { MAP_SIZE } from './core';
+import { HOUSE_DEPTH, HOUSE_WIDTH } from './house';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
 import { resample, roadAt, ROAD_HALF_WIDTH, type Road, type RoadPoint } from './roads';
 import { TREE_RADIUS, type Tree } from './trees';
 
 export const STORAGE_WIDTH = 4;
 export const STORAGE_DEPTH = 3;
+export const TOWNHALL_WIDTH = 6;
+export const TOWNHALL_DEPTH = 5;
+export const FIELD_SIZE = 4;
+
+/** Vrai pour ce qui occupe un rectangle de terrain. */
+export const isPlot = ({ kind }: { kind?: Kind }) =>
+  kind === 'storage' || kind === 'townhall' || kind === 'field' || kind === 'house';
+
+/** Un bâtiment posé ; sans `kind`, on le prend pour un entrepôt. */
+export type Building = { points: readonly RoadPoint[]; kind?: Kind };
 /** Distance à laquelle on peut déposer son bois. Voir aussi electron/server.cjs. */
 export const STORE_REACH = 2.5;
 
 export interface Footprint {
   x: number;
   z: number;
-  /** Demi-largeur et demi-profondeur, selon les axes de la carte. */
+  /** Direction de la façade (longueur 1). */
+  fx: number;
+  fz: number;
+  /** Demi-largeur (le long de la façade) et demi-profondeur. */
+  hw: number;
+  hd: number;
+  /** Demi-encombrement selon les axes de la carte. */
   hx: number;
   hz: number;
 }
 
 /**
- * Un entrepôt est décrit par deux points : son centre, puis un point à une
- * unité devant sa façade. Il est tourné par quarts de tour.
+ * Un bâtiment est décrit par deux points : son centre, puis un point à une
+ * unité devant sa façade. Ici, tourné par quarts de tour.
  */
 export function storagePoints([x, z]: RoadPoint, quarter: number): RoadPoint[] {
   const [dx, dz] = [[0, -1], [-1, 0], [0, 1], [1, 0]][((quarter % 4) + 4) % 4];
+  return facing([x, z], dx, dz);
+}
+
+/** Un bâtiment centré en (x, z) dont la façade regarde vers (dx, dz). */
+export function facing([x, z]: RoadPoint, dx: number, dz: number): RoadPoint[] {
   const round = (value: number) => Math.round(value * 100) / 100;
+  const length = Math.hypot(dx, dz) || 1;
   return [
     [round(x), round(z)],
-    [round(x + dx), round(z + dz)],
+    [round(x + dx / length), round(z + dz / length)],
   ];
 }
 
-export function footprint(points: readonly RoadPoint[]): Footprint {
-  const [[x, z], [fx]] = points;
-  const sideways = Math.abs(fx - x) > 0.5;
-  return { x, z, hx: (sideways ? STORAGE_DEPTH : STORAGE_WIDTH) / 2, hz: (sideways ? STORAGE_WIDTH : STORAGE_DEPTH) / 2 };
+export function footprint(points: readonly RoadPoint[], kind: Kind = 'storage'): Footprint {
+  const [[x, z], [px, pz]] = points;
+  const length = Math.hypot(px - x, pz - z) || 1;
+  const [fx, fz] = [(px - x) / length, (pz - z) / length];
+  const [width, depth] =
+    kind === 'townhall' ? [TOWNHALL_WIDTH, TOWNHALL_DEPTH] : kind === 'house' ? [HOUSE_WIDTH, HOUSE_DEPTH] : kind === 'field' ? [FIELD_SIZE, FIELD_SIZE] : [STORAGE_WIDTH, STORAGE_DEPTH];
+  const [hw, hd] = [width / 2, depth / 2];
+  return { x, z, fx, fz, hw, hd, hx: Math.abs(fz) * hw + Math.abs(fx) * hd, hz: Math.abs(fx) * hw + Math.abs(fz) * hd };
+}
+
+/** Point de l'emprise : `across` le long de la façade, `out` vers l'avant. */
+export function footprintPoint({ x, z, fx, fz }: Footprint, across: number, out: number): RoadPoint {
+  return [x + fz * across + fx * out, z - fx * across + fz * out];
+}
+
+export function corners(area: Footprint): RoadPoint[] {
+  return [-1, 1].flatMap((i) => [-1, 1].map((j): RoadPoint => footprintPoint(area, i * area.hw, j * area.hd)));
+}
+
+/** Les coordonnées d'un point dans le repère du bâtiment. */
+function local({ x, z, fx, fz }: Footprint, px: number, pz: number): [across: number, out: number] {
+  return [(px - x) * fz - (pz - z) * fx, (px - x) * fx + (pz - z) * fz];
 }
 
 export function distanceToFootprint(area: Footprint, x: number, z: number): number {
-  return Math.hypot(Math.max(0, Math.abs(x - area.x) - area.hx), Math.max(0, Math.abs(z - area.z) - area.hz));
+  const [across, out] = local(area, x, z);
+  return Math.hypot(Math.max(0, Math.abs(across) - area.hw), Math.max(0, Math.abs(out) - area.hd));
 }
 
-/** Tracé fictif qui aplanit le terrain et écarte l'herbe sous l'entrepôt. */
-export function padOf(points: readonly RoadPoint[]): RoadPoint[] {
-  const { x, z, hx, hz } = footprint(points);
-  const along = hx > hz ? [hx - 0.8, 0] : [0, hz - 0.8];
-  return [
-    [x - along[0], z - along[1]],
-    [x, z],
-    [x + along[0], z + along[1]],
-  ];
+/** Vrai si deux emprises sont à moins de `margin` l'une de l'autre. */
+function overlap(a: Footprint, b: Footprint, margin: number): boolean {
+  // Séparées dès qu'un axe d'un des rectangles montre un jour entre elles.
+  const axes = [a, b].flatMap(({ fx, fz }) => [[fx, fz], [fz, -fx]]);
+  return axes.every(([ax, az]) => {
+    const spread = (area: Footprint) => corners(area).map(([x, z]) => x * ax + z * az);
+    const [first, second] = [spread(a), spread(b)];
+    return Math.max(...first) + margin > Math.min(...second) && Math.max(...second) + margin > Math.min(...first);
+  });
+}
+
+/** Tracé fictif qui aplanit le terrain et écarte l'herbe sous le bâtiment. */
+export function padOf(points: readonly RoadPoint[], kind: Kind = 'storage'): RoadPoint[] {
+  const area = footprint(points, kind);
+  const long = area.hw - 0.8;
+  // Un bâtiment profond demande deux passes côte à côte, sinon une seule suffit.
+  const side = Math.max(0, area.hd - 1.6);
+  const at = (across: number, out: number) => footprintPoint(area, across, out);
+  return side === 0
+    ? [at(-long, 0), at(0, 0), at(long, 0)]
+    : [at(-long, -side), at(0, -side), at(long, -side), at(long, side), at(0, side), at(-long, side)];
 }
 
 /** Vrai si un tracé (route ou clôture, de demi-largeur `width`) traverse l'entrepôt. */
-export function pathHitsStorage(path: readonly RoadPoint[], storages: readonly Road[], width: number): boolean {
+export function pathHitsStorage(path: readonly RoadPoint[], storages: readonly Building[], width: number): boolean {
   const dense = resample(path, 0.3);
   return storages.some((s) => {
-    const area = footprint(s.points);
+    const area = footprint(s.points, s.kind);
     return dense.some(([x, z]) => distanceToFootprint(area, x, z) < width);
   });
 }
@@ -67,10 +123,11 @@ export function storageObstacle(
   rivers: readonly River[],
   roads: readonly Road[],
   fences: readonly Road[],
-  storages: readonly Road[],
+  storages: readonly Building[],
+  kind: Kind = 'storage',
 ): string | null {
-  const area = footprint(points);
-  const { x, z, hx, hz } = area;
+  const area = footprint(points, kind);
+  const { x, z, hx, hz, hw, hd } = area;
   const limit = MAP_SIZE / 2 - 2;
   if (Math.abs(x) + hx > limit || Math.abs(z) + hz > limit) return 'trop près du bord de la carte';
   if (trees.some((t) => distanceToFootprint(area, t.x, t.z) < TREE_RADIUS * t.scale)) return 'un arbre gêne';
@@ -78,15 +135,12 @@ export function storageObstacle(
   // Quelques points répartis sur l'emprise suffisent pour l'eau et les routes.
   const samples: RoadPoint[] = [];
   for (let i = -1; i <= 1; i += 0.5) {
-    for (let j = -1; j <= 1; j += 0.5) samples.push([x + i * hx, z + j * hz]);
+    for (let j = -1; j <= 1; j += 0.5) samples.push(footprintPoint(area, i * hw, j * hd));
   }
   if (samples.some(([px, pz]) => riverDistance(rivers, px, pz) < RIVER_HALF_WIDTH + 1.5)) return 'trop près de l’eau';
   if (samples.some(([px, pz]) => roadAt(roads, px, pz) !== undefined)) return 'une route passe ici';
   if (pathHitsAny(fences, area, 0.3)) return 'une clôture passe ici';
-  const overlaps = storages.some((s) => {
-    const other = footprint(s.points);
-    return Math.abs(other.x - x) < other.hx + hx + 0.4 && Math.abs(other.z - z) < other.hz + hz + 0.4;
-  });
+  const overlaps = storages.some((s) => overlap(area, footprint(s.points, s.kind), 0.4));
   return overlaps ? 'un autre bâtiment est là' : null;
 }
 
@@ -95,15 +149,17 @@ function pathHitsAny(paths: readonly Road[], area: Footprint, width: number): bo
 }
 
 /** Repousse un cercle de rayon `radius` hors des entrepôts. */
-export function pushOutOfStorages(storages: readonly Road[], x: number, z: number, radius: number): RoadPoint {
-  for (const { points } of storages) {
-    const area = footprint(points);
-    const overX = area.hx + radius - Math.abs(x - area.x);
-    const overZ = area.hz + radius - Math.abs(z - area.z);
-    if (overX <= 0 || overZ <= 0) continue;
+export function pushOutOfStorages(storages: readonly Building[], x: number, z: number, radius: number): RoadPoint {
+  for (const { points, kind } of storages) {
+    const area = footprint(points, kind);
+    let [across, out] = local(area, x, z);
+    const overAcross = area.hw + radius - Math.abs(across);
+    const overOut = area.hd + radius - Math.abs(out);
+    if (overAcross <= 0 || overOut <= 0) continue;
     // Sortie par le côté le plus proche.
-    if (overX < overZ) x += (Math.sign(x - area.x) || 1) * overX;
-    else z += (Math.sign(z - area.z) || 1) * overZ;
+    if (overAcross < overOut) across += (Math.sign(across) || 1) * overAcross;
+    else out += (Math.sign(out) || 1) * overOut;
+    [x, z] = footprintPoint(area, across, out);
   }
   return [x, z];
 }

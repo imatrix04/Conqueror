@@ -5,17 +5,23 @@ import { Matrix } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
 import { blockingTrees, inRange, makeFencePath, snapToFence, type Construction, type Kind } from './game/constructions';
 import { makeRoadPath, roadAt, type RoadPoint } from './game/roads';
-import { fenceCost, STORAGE_COST } from './game/economy';
+import { snapToRoad } from './game/snap';
+import { fenceCost, HOUSE_COST, STORAGE_COST } from './game/economy';
 import type { River } from './game/rivers';
-import { pathHitsStorage, ROAD_CLEARANCE, storageObstacle, storagePoints, footprint, distanceToFootprint } from './game/storage';
+import { pathHitsStorage, ROAD_CLEARANCE, storageObstacle, storagePoints, footprint, distanceToFootprint, corners, isPlot } from './game/storage';
 import type { Tree } from './game/trees';
 import type { Terrain } from './game/terrain';
 import type { FenceLayer } from './render/fences';
 import type { RangeCircle } from './render/range';
 import type { RoadLayer } from './render/roads';
+import type { TownHallLayer } from './render/townhall';
+import { movedPoints, moveProblem } from './game/move';
+import { alliedHalls, isAlly, TERRITORY_RADIUS, territoryProblem, townHallOf, type Builder } from './game/territory';
 import type { StorageLayer } from './render/storage';
+import type { FieldLayer } from './render/fields';
+import type { HouseLayer } from './render/house';
 
-type Tool = Kind | 'erase';
+type Tool = Kind | 'erase' | 'move';
 
 interface BuildOptions {
   scene: Scene;
@@ -26,7 +32,14 @@ interface BuildOptions {
   roadLayer: RoadLayer;
   fenceLayer: FenceLayer;
   storageLayer: StorageLayer;
+  townHallLayer: TownHallLayer;
+  fieldLayer: FieldLayer;
+  houseLayer: HouseLayer;
   range: RangeCircle;
+  /** Les terrains où l\'on construit : le sien, et celui du partenaire. */
+  territory: RangeCircle;
+  allyTerritory: RangeCircle;
+  builder(): Builder;
   player(): { x: number; z: number };
   constructions(): readonly Construction[];
   /** Bois disponible : porté et entreposé. */
@@ -35,6 +48,7 @@ interface BuildOptions {
   trees(): readonly Tree[];
   build(kind: Kind, points: RoadPoint[]): void;
   erase(id: number): void;
+  move(id: number, points: RoadPoint[]): void;
 }
 
 export interface BuildMode {
@@ -51,27 +65,46 @@ const BUILDING = 'Impossible : un bâtiment gêne la construction.';
 const HINTS: Record<Tool, string> = {
   road: 'Maintiens le clic gauche et dessine la route. Clic droit pour annuler.',
   fence: 'Maintiens le clic gauche et tire la clôture (1 bois pour 2 travées). Clic droit pour annuler.',
-  storage: `Clique pour poser l’entrepôt (${STORAGE_COST} bois). R pour le tourner.`,
-  erase: 'Clique sur une route, une clôture ou un entrepôt vide pour le supprimer.',
+  storage: `Clique pour poser l’entrepôt (${STORAGE_COST} bois). R pour le tourner. Il s’aligne sur les routes (Maj : poser librement).`,
+  townhall: 'Clique pour poser ton hôtel de ville : il délimite le terrain de ton village. R pour le tourner. Il s’aligne sur les routes (Maj : poser librement).',
+  house: `Clique pour bâtir une maison (${HOUSE_COST} bois, 2 adultes). R pour la tourner. Elle s’aligne sur les routes (Maj : poser librement).`,
+  field: 'Clique pour labourer un champ (R pour le tourner, Maj pour ignorer les routes). Puis ferme ce menu et clique dessus pour semer.',
+  erase: 'Clique sur une route, une clôture, un champ en friche ou un entrepôt vide pour le supprimer.',
+  move: 'Clique sur un bâtiment, un champ ou une clôture pour le prendre.',
 };
 
 export function createBuildMode(options: BuildOptions): BuildMode {
   const { scene, camera, canvas, terrain, rivers, roadLayer, fenceLayer, storageLayer, range } = options;
+  const { houseLayer } = options;
+  const { townHallLayer, fieldLayer, territory, allyTerritory, builder } = options;
+  const hall = () => townHallOf(constructions(), builder().me);
+  const halls = () => alliedHalls(constructions(), builder());
+  /** Ce qu'on a le droit d'effacer : le sien et celui du partenaire. */
+  const ours = () => constructions().filter((c) => isAlly(builder(), c.owner));
+  const buildings = () => constructions().filter(isPlot);
   const { player, constructions, build, erase } = options;
   const fences = () => constructions().filter((c) => c.kind === 'fence');
-  const storages = () => constructions().filter((c) => c.kind === 'storage');
   const roads = () => constructions().filter((c) => c.kind === 'road');
   const menu = document.querySelector<HTMLElement>('#build')!;
   const hint = document.querySelector<HTMLElement>('#build-hint')!;
   const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button[data-tool]')];
+  const woodLabel = document.querySelector<HTMLElement>('#build-wood')!;
+  const prices: Partial<Record<Tool, number>> = { fence: 1, storage: STORAGE_COST, house: HOUSE_COST };
   let tool: Tool = 'road';
   let stroke: RoadPoint[] | null = null;
+  /** La construction en cours de déplacement, et ses rotations. */
+  let moving: Construction | null = null;
+  let turns = 0;
 
   const cancel = () => {
     stroke = null;
+    moving = null;
     roadLayer.preview(null);
     fenceLayer.preview(null);
     storageLayer.preview(null);
+    townHallLayer.preview(null);
+    fieldLayer.preview(null);
+    houseLayer.preview(null);
   };
   const select = (next: Tool) => {
     tool = next;
@@ -82,7 +115,8 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   const toggle = (open: boolean) => {
     menu.hidden = !open;
     canvas.style.cursor = open ? 'crosshair' : '';
-    select(tool);
+    // Sans hôtel de ville, c'est la seule chose à construire.
+    select(open && halls().length === 0 ? 'townhall' : tool);
   };
   for (const button of buttons) {
     button.onclick = () => {
@@ -95,31 +129,73 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     if (event.repeat || event.target instanceof HTMLInputElement) return;
     if (event.code === 'KeyB') toggle(menu.hidden === true);
     else if (event.code === 'Escape') toggle(false);
+    // Les touches 1, 2, 3… choisissent l'outil.
+    else if (!menu.hidden && /^(Digit|Numpad)[1-9]$/.test(event.code)) buttons[Number(event.code.slice(-1)) - 1]?.click();
   });
 
   let quarter = 0;
+  /** Vrai si l'outil choisi pose un rectangle : bâtiment ou champ. */
+  const placing = () => tool === 'storage' || tool === 'townhall' || tool === 'field' || tool === 'house';
+  const layerOf = (kind: Kind) =>
+    kind === 'fence' ? fenceLayer : kind === 'house' ? houseLayer : kind === 'townhall' ? townHallLayer : kind === 'field' ? fieldLayer : storageLayer;
   let hovered: RoadPoint | null = null;
-  /** Montre où irait l\'entrepôt, et dit ce qui gêne. */
-  const aim = (point: RoadPoint) => {
-    const points = storagePoints(point, quarter);
-    const problem = !inRange(player(), point)
-      ? 'trop loin du personnage'
-      : storageObstacle(points, options.trees(), rivers, roads(), fences(), storages()) ??
-        (distanceToFootprint(footprint(points), player().x, player().z) < 0.5 ? 'tu es sur l’emplacement' : null);
-    const missing = options.wood() < STORAGE_COST;
-    storageLayer.preview(points, missing || problem !== null);
-    hint.textContent = missing
-      ? `Pas assez de bois : il en faut ${STORAGE_COST}, tu en as ${options.wood()}.`
-      : problem
-        ? `Impossible ici : ${problem}.`
-        : HINTS.storage;
-    return { points, problem: missing ? 'pas assez de bois' : problem };
+  /** Montre où irait le bâtiment choisi, et dit ce qui gêne. */
+  const aim = (point: RoadPoint, free = false) => {
+    const kind = tool === 'townhall' || tool === 'field' || tool === 'house' ? tool : 'storage';
+    // Près d'une route, le bâtiment s'aligne dessus, façade vers elle (Maj pour l'éviter).
+    const points = (free ? null : snapToRoad(point, kind, roads(), quarter)) ?? storagePoints(point, quarter);
+    const area = footprint(points, kind);
+    const cost = kind === 'storage' ? STORAGE_COST : kind === 'house' ? HOUSE_COST : 0;
+    const missing = options.wood() < cost;
+    const problem = territoryProblem(kind, corners(area), constructions(), builder()) ??
+      (!inRange(player(), points[0])
+        ? 'trop loin du personnage'
+        : storageObstacle(points, options.trees(), rivers, roads(), fences(), buildings(), kind) ??
+          (kind !== 'field' && distanceToFootprint(area, player().x, player().z) < 0.5 ? 'tu es sur l’emplacement' : null));
+    layerOf(kind).preview(points, missing || problem !== null);
+    hint.textContent = problem
+      ? `Impossible ici : ${problem}.`
+      : missing
+        ? `Pas assez de bois : il en faut ${cost}, tu en as ${options.wood()}.`
+        : HINTS[kind];
+    return { kind, points, problem: problem ?? (missing ? 'pas assez de bois' : null) } as const;
   };
   window.addEventListener('keydown', (event) => {
-    if (event.code !== 'KeyR' || menu.hidden || tool !== 'storage') return;
+    if (event.code !== 'KeyR' || menu.hidden || !placing()) return;
     quarter++;
     if (hovered) aim(hovered);
   });
+
+  /** Montre où irait la construction tenue, et dit ce qui gêne. */
+  const aimMove = (target: Construction, point: RoadPoint, free = false) => {
+    const snapped = !free && isPlot(target) ? snapToRoad(point, target.kind, roads(), turns) : null;
+    const points = snapped ?? movedPoints(target, point, turns);
+    const problem = moveProblem(target, points, {
+      constructions: constructions(),
+      builder: builder(),
+      trees: options.trees(),
+      rivers,
+      player: player(),
+    });
+    layerOf(target.kind).preview(points, problem !== null);
+    hint.textContent = problem ? `Impossible ici : ${problem}.` : 'Clique pour poser. R pour tourner, Maj pour ignorer les routes, clic droit pour annuler.';
+    return { points, problem };
+  };
+  window.addEventListener('keydown', (event) => {
+    if (event.code !== 'KeyR' || menu.hidden || !moving) return;
+    turns++;
+    if (hovered) aimMove(moving, hovered);
+  });
+
+  /** La construction à soi sous le point cliqué, pour la déplacer. */
+  const movableAt = ([x, z]: RoadPoint): Construction | undefined => {
+    const own = ours();
+    // Un champ se traverse : à côté d'un bâtiment, c'est le bâtiment qu'on prend.
+    const under = (c: Construction) => isPlot(c) && distanceToFootprint(footprint(c.points, c.kind), x, z) < 0.6;
+    const building = own.find((c) => c.kind !== 'field' && under(c)) ?? own.find(under);
+    const fence = roadAt(own.filter((c) => c.kind === 'fence'), x, z, 0.3);
+    return building ?? own.find((c) => c.id === fence?.id);
+  };
 
   /** Point du sol sous la souris : on avance le long du rayon jusqu'à passer sous le terrain. */
   const groundAt = (event: PointerEvent): RoadPoint | null => {
@@ -148,11 +224,14 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   /** Le message expliquant ce qui gêne ce tracé, ou `null`. */
   const blocked = (path: RoadPoint[]) => {
     if (tool !== 'road' && tool !== 'fence') return null;
+
+    const outside = territoryProblem(tool, path, constructions(), builder());
+    if (outside) return `Impossible : ${outside}.`;
     if (blockingTrees(tool, path, options.trees()).length > 0) return OBSTACLE;
     if (tool === 'fence' && path.length > 0 && fenceCost(path) > options.wood()) {
       return `Pas assez de bois : il en faut ${fenceCost(path)}, tu en as ${options.wood()}.`;
     }
-    return pathHitsStorage(path, storages(), tool === 'road' ? ROAD_CLEARANCE : 0.2) ? BUILDING : null;
+    return pathHitsStorage(path, buildings(), tool === 'road' ? ROAD_CLEARANCE : 0.2) ? BUILDING : null;
   };
   const preview = (path: RoadPoint[]) => {
     const obstacle = blocked(path);
@@ -163,34 +242,77 @@ export function createBuildMode(options: BuildOptions): BuildMode {
 
   canvas.addEventListener('pointerdown', (event) => {
     if (menu.hidden) return;
-    if (event.button === 2) return cancel();
+    if (event.button === 2) return select(tool);
     let point = event.button === 0 ? groundAt(event) : null;
     if (!point) return;
+    if (tool === 'move' && moving) {
+      const { points, problem } = aimMove(moving, point, event.shiftKey);
+      if (problem) return;
+      const { id } = moving;
+      select('move');
+      options.move(id, points);
+      return;
+    }
     if (!inRange(player(), point)) {
       hint.textContent = 'Trop loin : rapproche ton personnage (cercle en pointillés).';
       return;
     }
-    if (tool !== 'storage') hint.textContent = HINTS[tool];
-    if (tool === 'storage') {
-      const { points, problem } = aim(point);
+    if (placing()) {
+      const { kind, points, problem } = aim(point, event.shiftKey);
       if (problem) return;
-      storageLayer.preview(null);
-      build('storage', points);
+      cancel();
+      build(kind, points);
+      return;
+    }
+    hint.textContent = HINTS[tool];
+    if (tool === 'move') {
+      moving = movableAt(point) ?? null;
+      turns = 0;
+      hovered = point;
+      if (moving) aimMove(moving, point);
+      else if (roadAt(constructions(), point[0], point[1], 0.6)) {
+        hint.textContent = 'Impossible : seuls tes bâtiments et tes clôtures se déplacent.';
+      }
       return;
     }
     if (tool === 'erase') {
-      const building = storages().find((s) => distanceToFootprint(footprint(s.points), point![0], point![1]) < 0.6);
+      const clicked = point;
+      const own = ours();
+      const townHall = hall();
+      if (townHall && distanceToFootprint(footprint(townHall.points, 'townhall'), clicked[0], clicked[1]) < 0.6) {
+        const [hx, hz] = townHall.points[0];
+        const inside = constructions().some(
+          (c) => c.kind !== 'townhall' && c.points.some(([x, z]) => Math.hypot(x - hx, z - hz) <= TERRITORY_RADIUS),
+        );
+        if (inside) hint.textContent = 'Cet hôtel de ville est utile : efface d’abord ce qui est sur son terrain.';
+        else erase(townHall.id);
+        return;
+      }
+      const building = own.find(
+        (c) => (c.kind === 'storage' || c.kind === 'house') && distanceToFootprint(footprint(c.points, c.kind), clicked[0], clicked[1]) < 0.6,
+      );
       if (building) {
         if (building.stock) hint.textContent = 'Cet entrepôt contient du bois : il ne peut pas être démoli.';
         else erase(building.id);
         return;
       }
+      const field = own.find(
+        (c) => c.kind === 'field' && distanceToFootprint(footprint(c.points, 'field'), clicked[0], clicked[1]) < 0.3,
+      );
+      if (field) {
+        if (field.crop) hint.textContent = 'Impossible : ce champ est semé, récolte-le d’abord.';
+        else erase(field.id);
+        return;
+      }
       // D'abord la clôture visée, puis la route : une clôture peut longer une route.
       // Tolérance large pour les clôtures : en cliquant sur une lisse, on vise le sol derrière elle.
-      const all = constructions();
       const target =
-        roadAt(fences(), point[0], point[1], 0.3) ?? roadAt(all.filter((c) => c.kind === 'road'), point[0], point[1], 0.6);
+        roadAt(own.filter((c) => c.kind === 'fence'), clicked[0], clicked[1], 0.3) ??
+        roadAt(own.filter((c) => c.kind === 'road'), clicked[0], clicked[1], 0.6);
       if (target) erase(target.id);
+      else if (roadAt(constructions(), clicked[0], clicked[1], 0.6)) {
+        hint.textContent = 'Impossible : cette construction n’est pas à toi.';
+      }
       return;
     }
     if (tool === 'fence') point = snapToFence(fences(), point);
@@ -198,9 +320,14 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (!menu.hidden && tool === 'storage') {
+    if (!menu.hidden && tool === 'move') {
       hovered = groundAt(event);
-      if (hovered) aim(hovered);
+      if (moving && hovered) aimMove(moving, hovered, event.shiftKey);
+      return;
+    }
+    if (!menu.hidden && placing()) {
+      hovered = groundAt(event);
+      if (hovered) aim(hovered, event.shiftKey);
       return;
     }
     if (!stroke) return;
@@ -217,7 +344,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     const kind = tool;
     const obstacle = blocked(path);
     cancel();
-    if (kind === 'erase') return;
+    if (kind === 'erase' || kind === 'move') return;
     if (obstacle) return void (hint.textContent = obstacle);
     // Un bout raccordé peut tomber juste hors de portée.
     if (path.length > 0 && path.every((p) => inRange(player(), p))) build(kind, path);
@@ -228,6 +355,21 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   return {
     drawing: () => stroke !== null,
     open: () => !menu.hidden,
-    update: () => range.show(menu.hidden ? null : player()),
+    update: () => {
+      range.show(menu.hidden ? null : player());
+      const centers = menu.hidden ? [] : halls().map((h) => ({ x: h.points[0][0], z: h.points[0][1] }));
+      territory.show(centers[0] ?? null);
+      allyTerritory.show(centers[1] ?? null);
+      if (menu.hidden) return;
+      const wood = options.wood();
+      woodLabel.textContent = `${wood} bois disponible`;
+      for (const button of buttons) {
+        const name = button.dataset.tool as Tool;
+        // Grisé : trop cher, ou pas encore permis.
+        const locked = name === 'townhall' ? hall() !== undefined : name !== 'erase' && name !== 'move' && halls().length === 0;
+        button.classList.toggle('poor', locked || wood < (prices[name] ?? 0));
+      }
+      hint.classList.toggle('warn', /^(Impossible|Pas assez|Trop loin|Cet entrepôt|Cet hôtel|Rien)/.test(hint.textContent ?? ''));
+    },
   };
 }

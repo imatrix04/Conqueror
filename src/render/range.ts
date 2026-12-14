@@ -13,9 +13,14 @@ export interface RangeCircle {
 }
 
 /** Cercle posé sur le sol : la zone où l'on peut construire. */
-export function createRangeCircle(scene: Scene, terrain: Terrain): RangeCircle {
-  const material = flatMaterial(scene, 'range', '#000000');
-  material.emissiveColor = new Color3(1, 0.93, 0.7);
+export function createRangeCircle(
+  scene: Scene,
+  terrain: Terrain,
+  size = BUILD_RANGE,
+  color = new Color3(1, 0.93, 0.7),
+): RangeCircle {
+  const material = flatMaterial(scene, `range${size}`, '#000000');
+  material.emissiveColor = color;
   material.disableLighting = true;
   material.backFaceCulling = false;
   material.alpha = 0.7;
@@ -42,8 +47,8 @@ export function createRangeCircle(scene: Scene, terrain: Terrain): RangeCircle {
       };
       // Un segment sur deux : cercle en pointillés.
       for (let k = 0; k < SEGMENTS; k += 2) {
-        const [a, b] = [point(k, BUILD_RANGE - 0.12), point(k, BUILD_RANGE + 0.12)];
-        const [c, d] = [point(k + 1, BUILD_RANGE + 0.12), point(k + 1, BUILD_RANGE - 0.12)];
+        const [a, b] = [point(k, size - 0.12), point(k, size + 0.12)];
+        const [c, d] = [point(k + 1, size + 0.12), point(k + 1, size - 0.12)];
         positions.push(...a, ...b, ...c, ...a, ...c, ...d);
       }
       mesh = new Mesh('rangeCircle', scene);
