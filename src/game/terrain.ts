@@ -14,6 +14,8 @@ export interface Terrain {
   triangles: Triangle[];
   /** Sol du décor autour de la carte. */
   surroundings: Triangle[];
+  /** Sommets intérieurs de la carte : les constructions peuvent les déplacer. */
+  movable: Point[];
   /** Forme théorique du sol, valable aussi hors de la carte. */
   shape(x: number, z: number): number;
   /** Hauteur du sol, exactement celle des triangles affichés. */
@@ -128,5 +130,8 @@ export function createTerrain(seed: number, rivers: readonly River[]): Terrain {
     return shape(x, z);
   };
 
-  return { triangles, surroundings, shape, heightAt };
+  // Le bord reste fixe, pour ne pas ouvrir de fente avec le décor.
+  const movable = points.slice(1, -1).flatMap((row) => row.slice(1, -1));
+
+  return { triangles, surroundings, movable, shape, heightAt };
 }

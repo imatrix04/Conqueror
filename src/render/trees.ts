@@ -26,6 +26,12 @@ export interface PlantedTree extends Tree {
 export interface Forest {
   /** Rend transparents les arbres entre la caméra et le point regardé. */
   update(camera: Point3, target: Point3, dt: number): void;
+  /** Après des travaux : abat ou replante les arbres et les repose sur le sol. */
+  reshape(cleared: (index: number) => boolean, height: (tree: Tree) => number): void;
+  /** Secoue un arbre qui vient de recevoir un coup. */
+  shake(index: number): void;
+  /** Fait basculer une copie de l'arbre, à l'opposé de `away`. */
+  fell(index: number, away: number): void;
 }
 
 /** Trois cônes à sept pans, chacun tourné, fusionnés en un seul maillage. */
@@ -84,7 +90,7 @@ export function createTrees(scene: Scene, trees: readonly PlantedTree[], shadows
       radius: tree.scale * TREE_WIDTH * 1.15 + 0.3,
       top: tree.y + tree.scale * TREE_HEIGHT * 3.9,
     };
-    return { models, parts, occluder, decor: tree.decor };
+    return { tree, models, parts, occluder, decor: tree.decor, cleared: false };
   });
 
   // Une instance ne peut pas être transparente à elle seule : on la remplace
@@ -103,10 +109,91 @@ export function createTrees(scene: Scene, trees: readonly PlantedTree[], shadows
       return ghost;
     });
 
+  /** Remplace la copie transparente d'un arbre par ses instances. */
+  const restore = (i: number) => {
+    for (const mesh of ghosts.get(i) ?? []) {
+      shadows.removeShadowCaster(mesh);
+      mesh.dispose();
+    }
+    ghosts.delete(i);
+    for (const part of planted[i].parts) part.isVisible = !planted[i].cleared;
+  };
+
+  const shaking = new Map<number, number>();
+  const falling: { meshes: Mesh[]; time: number }[] = [];
+  const tilt = (i: number, angle: number) => {
+    for (const part of planted[i].parts) {
+      part.unfreezeWorldMatrix();
+      part.rotation.z = angle;
+      part.freezeWorldMatrix();
+    }
+    for (const ghost of ghosts.get(i) ?? []) ghost.rotation.z = angle;
+  };
+
+  const animate = (dt: number) => {
+    for (const [i, time] of shaking) {
+      const left = time - dt;
+      tilt(i, left > 0 ? Math.sin(left * 40) * left * 0.25 : 0);
+      if (left > 0) shaking.set(i, left);
+      else shaking.delete(i);
+    }
+    for (let k = falling.length - 1; k >= 0; k--) {
+      const tree = falling[k];
+      tree.time += dt;
+      // De plus en plus vite, jusqu'à toucher le sol.
+      const angle = Math.min(1, tree.time / 0.9) ** 2 * 1.5;
+      for (const mesh of tree.meshes) mesh.rotation.x = angle;
+      if (tree.time < 1.3) continue;
+      for (const mesh of tree.meshes) {
+        shadows.removeShadowCaster(mesh);
+        mesh.dispose();
+      }
+      falling.splice(k, 1);
+    }
+  };
+
   return {
+    shake(index) {
+      shaking.set(index, 0.35);
+    },
+    fell(index, away) {
+      const { models, parts } = planted[index];
+      const meshes = models.map((source, i) => {
+        const copy = source.clone(`falling-${parts[i].name}`);
+        copy.makeGeometryUnique();
+        copy.position.copyFrom(parts[i].position);
+        copy.scaling.copyFrom(parts[i].scaling);
+        copy.rotation.set(0, away, 0);
+        copy.isVisible = true;
+        shadows.addShadowCaster(copy);
+        return copy;
+      });
+      falling.push({ meshes, time: 0 });
+    },
+    reshape(cleared, height) {
+      planted.forEach((entry, i) => {
+        if (entry.decor) return;
+        const gone = cleared(i);
+        const y = height(entry.tree);
+        if (gone === entry.cleared && Math.abs(y - entry.tree.y) < 0.001) return;
+        entry.cleared = gone;
+        entry.tree.y = y;
+        entry.occluder.top = y + entry.tree.scale * TREE_HEIGHT * 3.9;
+        for (const part of entry.parts) {
+          part.unfreezeWorldMatrix();
+          part.position.y = y - 0.1;
+          part.freezeWorldMatrix();
+          if (gone) shadows.removeShadowCaster(part);
+          else shadows.addShadowCaster(part);
+        }
+        restore(i);
+      });
+    },
     update(camera, target, dt) {
+      animate(dt);
       const step = dt * 4;
-      planted.forEach(({ models, parts, occluder, decor }, i) => {
+      planted.forEach(({ models, parts, occluder, decor, cleared }, i) => {
+        if (cleared) return;
         const hidden = hides(occluder, camera, target);
         let ghost = ghosts.get(i);
         if (!ghost) {
@@ -116,14 +203,7 @@ export function createTrees(scene: Scene, trees: readonly PlantedTree[], shadows
         }
         const opacity = Math.max(FADED, Math.min(1, ghost[0].visibility + (hidden ? -step : step)));
         for (const mesh of ghost) mesh.visibility = opacity;
-        if (opacity === 1) {
-          for (const mesh of ghost) {
-            shadows.removeShadowCaster(mesh);
-            mesh.dispose();
-          }
-          for (const part of parts) part.isVisible = true;
-          ghosts.delete(i);
-        }
+        if (opacity === 1) restore(i);
       });
     },
   };

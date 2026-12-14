@@ -12,6 +12,10 @@ import { facet, flatMaterial } from './lowpoly';
 export interface Character {
   root: TransformNode;
   update(state: PlayerState, groundHeight: number, walking: boolean, dt: number): void;
+  /** Donne un coup de hache. */
+  chop(): void;
+  /** Montre les bûches portées sur le dos. */
+  carry(amount: number): void;
   dispose(): void;
 }
 
@@ -133,12 +137,33 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
     return { shoulder, elbow };
   });
 
+  // La hache, dans la main droite, sortie seulement pour couper.
+  const axe = joint(arms[1].elbow, 0, -0.28);
+  attach(box(0.045, 0.045, 0.62), material('handle', '#8a5a30'), axe, 0, 0, 0.22);
+  attach(box(0.04, 0.24, 0.15), material('blade', '#aeb7c2'), axe, 0, -0.08, 0.47);
+  axe.setEnabled(false);
+
+  // Fagot sur le dos : une bûche visible par tranche de trois portées.
+  const load = [1.0, 1.17, 1.34].map((height) => {
+    const log = CreateCylinder('load', { height: 0.66, diameter: 0.16, tessellation: 7 }, scene);
+    log.rotation.z = Math.PI / 2;
+    attach(log, material('loadBark', '#7a5232'), upper, 0, height - 0.93, -0.27);
+    log.setEnabled(false);
+    return log;
+  });
+
+  const CHOP_TIME = 0.55;
+  let chopping = 0;
   let stride = 0;
   let idle = 0;
   /** 0 à l'arrêt, 1 en marche : évite les à-coups entre les deux poses. */
   let blend = 0;
   return {
     root,
+    chop: () => {
+      chopping = CHOP_TIME;
+    },
+    carry: (amount) => load.forEach((log, i) => log.setEnabled(amount > i * 3)),
     dispose: () => root.dispose(false, true),
     update(state, groundHeight, walking, dt) {
       stride = walking ? stride + dt * 11 : stride;
@@ -164,6 +189,19 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
         shoulder.rotation.x = swing * way * 0.55 + breath * 0.02;
         elbow.rotation.x = -0.18 - blend * 0.3 + Math.min(0, swing * way) * 0.35;
       });
+
+      chopping = Math.max(0, chopping - dt);
+      axe.setEnabled(chopping > 0);
+      if (chopping > 0) {
+        // Lever lent (55 % du temps), puis frappe sèche.
+        const t = 1 - chopping / CHOP_TIME;
+        const lift = t < 0.55 ? t / 0.55 : 1 - ((t - 0.55) / 0.45) ** 0.5;
+        for (const { shoulder, elbow } of arms) {
+          shoulder.rotation.x = -0.9 - lift * 1.7;
+          elbow.rotation.x = -0.35 - lift * 0.5;
+        }
+        upper.rotation.x = 0.28 - lift * 0.4;
+      }
     },
   };
 }

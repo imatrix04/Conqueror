@@ -29,12 +29,38 @@
       #roster .address { font-weight: 600; user-select: text; }
       .name-tag { position: fixed; left: 0; top: 0; pointer-events: none; white-space: nowrap; color: #fff;
                   font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+      #build { position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); padding: 12px 16px;
+               border-radius: 10px; background: rgba(20, 30, 38, 0.85); color: #fff; font: 14px system-ui, sans-serif;
+               display: flex; flex-direction: column; align-items: center; gap: 8px; white-space: nowrap; }
+      #build .tools { display: flex; gap: 8px; }
+      #build button { padding: 8px 14px; border: 2px solid transparent; border-radius: 6px; background: #46545e;
+                      color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      #build button.active { background: #9a7147; border-color: #ffe2b8; }
+      #build small { opacity: 0.75; }
+      #message { position: fixed; left: 50%; top: 16px; z-index: 1; transform: translateX(-50%); padding: 8px 14px;
+                 border-radius: 8px; background: rgba(20, 30, 38, 0.85); color: #fff; font: 600 14px system-ui, sans-serif;
+                 white-space: nowrap; pointer-events: none; }
+      #wood { position: fixed; left: 12px; top: 12px; z-index: 1; padding: 8px 12px; border-radius: 6px;
+              background: rgba(0, 0, 0, 0.5); color: #fff; font: 600 14px system-ui, sans-serif; }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="help" hidden>ZQSD ou flèches : se déplacer · Molette : zoom</div>
+    <div id="help" hidden>ZQSD ou flèches : se déplacer · Molette : zoom · B : construction · Clic : couper, ramasser, déposer</div>
     <div id="roster" hidden></div>
+    <div id="message" hidden></div>
+    <div id="wood" hidden></div>
+    <div id="build" hidden>
+      <strong>Construction</strong>
+      <div class="tools">
+        <button type="button" data-tool="road">Route en terre</button>
+        <button type="button" data-tool="fence">Clôture en bois</button>
+        <button type="button" data-tool="storage">Entrepôt à bois</button>
+        <button type="button" data-tool="erase">Effacer</button>
+      </div>
+      <small id="build-hint"></small>
+      <small>B ou Échap pour fermer</small>
+    </div>
     <div id="menu" class="overlay" hidden>
       <div class="panel">
         <h1>Conqueror</h1>

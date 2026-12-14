@@ -48,6 +48,59 @@ describe('serveur de partie', () => {
     expect(carol.connection.welcome.players[1].state).toMatchObject({ x: 1, z: 2 });
   });
 
+  it('partage les constructions faites près de soi, y compris avec un joueur arrivé après', async () => {
+    const dan = await join('Dan');
+    const eve = await join('Eve');
+    const points: [number, number][] = [[0, 0], [1, 0], [2, 1]];
+    dan.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    eve.connection.send({ type: 'state', x: 60, z: 60, heading: 0, walking: false });
+    // Eve est trop loin : ni construction ni effacement.
+    eve.connection.send({ type: 'build', kind: 'fence', points });
+    dan.connection.send({ type: 'build', kind: 'road', points });
+    await until(() => [dan, eve].every((p) => p.received.some((m) => m.type === 'built')));
+
+    const late = await join('Fay');
+    expect(late.connection.welcome.constructions).toEqual([{ id: 1, kind: 'road', points }]);
+
+    eve.connection.send({ type: 'erase', id: 1 });
+    dan.connection.send({ type: 'erase', id: 1 });
+    await until(() => dan.received.some((m) => m.type === 'erase' && m.id === 1));
+    expect(eve.received.filter((m) => m.type === 'built')).toHaveLength(1);
+    expect((await join('Gil')).connection.welcome.constructions).toEqual([]);
+  });
+
+  it("abat un arbre proche pour tout le monde", async () => {
+    const hal = await join('Hal');
+    const ivy = await join('Ivy');
+    hal.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    hal.connection.send({ type: 'fell', tree: 9, x: 40, z: 0 });
+    hal.connection.send({ type: 'fell', tree: 7, x: 2, z: 0 });
+    await until(() => ivy.received.some((m) => m.type === 'felled' && m.tree === 7));
+    expect((await join('Jo')).connection.welcome.felled).toEqual([7]);
+  });
+
+  it('suit le bois ramassé puis entreposé', async () => {
+    const kim = await join('Kim');
+    const id = kim.connection.welcome.id;
+    kim.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    kim.connection.send({ type: 'take', tree: 20, x: 1, z: 0 }); // pas encore abattu
+    kim.connection.send({ type: 'fell', tree: 20, x: 1, z: 0 });
+    kim.connection.send({ type: 'take', tree: 20, x: 1, z: 0 });
+    kim.connection.send({ type: 'build', kind: 'storage', points: [[3, 0], [3, -1]] });
+    await until(() => kim.received.some((m) => m.type === 'built' && m.construction.kind === 'storage'));
+    const built = kim.received.find((m) => m.type === 'built' && m.construction.kind === 'storage');
+    const storage = built?.type === 'built' ? built.construction.id : 0;
+
+    kim.connection.send({ type: 'store', id: storage });
+    await until(() => kim.received.some((m) => m.type === 'stored' && m.stock === 3 && m.player === id));
+    kim.connection.send({ type: 'erase', id: storage }); // plein : refusé
+
+    const late = await join('Lou');
+    expect(late.connection.welcome.taken).toContain(20);
+    expect(late.connection.welcome.constructions.find((c) => c.id === storage)?.stock).toBe(3);
+    expect(kim.received.filter((m) => m.type === 'taken')).toHaveLength(1);
+  });
+
   it('ne sert aucun fichier hors du dossier du jeu', async () => {
     const response = await fetch(`http://127.0.0.1:${server.port}/..%2f..%2fpackage.json`);
     expect(response.status).toBe(404);

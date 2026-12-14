@@ -1,11 +1,14 @@
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { MAP_SIZE, MARGIN, seededRandom } from '../game/core';
 import { riverDistance, RIVER_HALF_WIDTH, WATER_LEVEL, type River } from '../game/rivers';
+import { roadAt, type Road } from '../game/roads';
 import type { Terrain, Triangle } from '../game/terrain';
 import type { World } from '../game/world';
 import { applyTriangles, flatMaterial } from './lowpoly';
@@ -19,7 +22,7 @@ const RIVER_BED_SHADE = Color3.FromHexString('#8c7a55');
 const TUFT_SHADES = ['#5f9a3c', '#74ad45', '#8abd4f'].map((h) => Color3.FromHexString(h));
 
 /** Sol facetté : sable près de l'eau, vert sombre dans les creux, clair sur les hauteurs. */
-function createGround(scene: Scene, triangles: readonly Triangle[], rivers: readonly River[], random: () => number): void {
+function createGround(scene: Scene, triangles: readonly Triangle[], rivers: readonly River[], random: () => number): Mesh {
   const positions: number[] = [];
   const colors: number[] = [];
   for (const triangle of triangles) {
@@ -41,13 +44,30 @@ function createGround(scene: Scene, triangles: readonly Triangle[], rivers: read
   }
 
   const ground = new Mesh('ground', scene);
-  applyTriangles(ground, positions, undefined, colors);
+  applyTriangles(ground, positions, undefined, colors, true);
   ground.material = flatMaterial(scene, 'ground', '#ffffff');
   ground.receiveShadows = true;
+  return ground;
+}
+
+/** Recopie dans le maillage les sommets du terrain après des travaux. */
+function refreshGround(ground: Mesh, triangles: readonly Triangle[]): void {
+  const positions = triangles.flatMap((t) => [...t[0], ...t[1], ...t[2]]);
+  const indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
+  const normals: number[] = [];
+  VertexData.ComputeNormals(positions, indices, normals);
+  ground.updateVerticesData(VertexBuffer.PositionKind, positions);
+  ground.updateVerticesData(VertexBuffer.NormalKind, normals);
 }
 
 /** Touffes d'herbe : un seul modèle de brins, dessiné des milliers de fois. */
-function createGrass(scene: Scene, terrain: Terrain, rivers: readonly River[], random: () => number): void {
+/** Renvoie de quoi retirer les touffes des routes et les reposer sur le sol. */
+function createGrass(
+  scene: Scene,
+  terrain: Terrain,
+  rivers: readonly River[],
+  random: () => number,
+): (roads: readonly Road[]) => void {
   const positions: number[] = [];
   const blades = 5;
   for (let i = 0; i < blades; i++) {
@@ -88,8 +108,23 @@ function createGrass(scene: Scene, terrain: Terrain, rivers: readonly River[], r
     const shade = TUFT_SHADES[Math.floor(random() * TUFT_SHADES.length)];
     colors.set([shade.r, shade.g, shade.b, 1], i * 4);
   }
-  tuft.thinInstanceSetBuffer('matrix', matrices, 16, true);
+  tuft.thinInstanceSetBuffer('matrix', matrices, 16, false);
   tuft.thinInstanceSetBuffer('color', colors, 4, true);
+
+  const original = matrices.slice();
+  return (roads) => {
+    for (let i = 0; i < TUFT_COUNT; i++) {
+      const x = original[i * 16 + 12];
+      const z = original[i * 16 + 14];
+      // Une matrice nulle rend la touffe invisible.
+      if (roadAt(roads, x, z, 0.35)) matrices.fill(0, i * 16, i * 16 + 16);
+      else {
+        matrices.set(original.subarray(i * 16, i * 16 + 16), i * 16);
+        matrices[i * 16 + 13] = terrain.heightAt(x, z);
+      }
+    }
+    tuft.thinInstanceBufferUpdated('matrix');
+  };
 }
 
 /** Forêt dense autour de la carte, pour masquer son bord. */
@@ -109,11 +144,24 @@ function plantDecor(terrain: Terrain, rivers: readonly River[], random: () => nu
   return trees;
 }
 
-export function createMap(scene: Scene, { seed, terrain, rivers, trees }: World, shadows: ShadowGenerator): Forest {
+export interface MapView {
+  forest: Forest;
+  /** Met le sol et l'herbe à jour après des travaux sur le terrain. */
+  reshape(roads: readonly Road[]): void;
+}
+
+export function createMap(scene: Scene, { seed, terrain, rivers, trees }: World, shadows: ShadowGenerator): MapView {
   const random = seededRandom(seed + 1);
-  createGround(scene, terrain.triangles, rivers, random);
+  const ground = createGround(scene, terrain.triangles, rivers, random);
   createGround(scene, terrain.surroundings, rivers, random);
-  createGrass(scene, terrain, rivers, random);
+  const reshapeGrass = createGrass(scene, terrain, rivers, random);
   const inside = trees.map((tree) => ({ ...tree, y: terrain.heightAt(tree.x, tree.z), decor: false }));
-  return createTrees(scene, [...inside, ...plantDecor(terrain, rivers, random)], shadows);
+  const forest = createTrees(scene, [...inside, ...plantDecor(terrain, rivers, random)], shadows);
+  return {
+    forest,
+    reshape(roads) {
+      refreshGround(ground, terrain.triangles);
+      reshapeGrass(roads);
+    },
+  };
 }
