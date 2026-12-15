@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
 /** À changer quand les messages ou la génération du monde changent : voir src/net/protocol.ts. */
-const PROTOCOL = 12;
+const PROTOCOL = 13;
 const DEFAULT_PORT = 7777;
 const MAX_PLAYERS = 12;
 const MAX_NAME = 16;
@@ -16,12 +16,17 @@ const MAX_CONSTRUCTIONS = 400;
 const REACH = 14 + 3;
 const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house'];
 const HOUSE_COST = 8;
-/** Doivent suivre src/game/jobs.ts. */
+/** Doivent suivre src/game/jobs.ts et src/game/stock.ts. */
 const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper'];
-const STORAGE_CAPACITY = 40;
+const ITEMS = ['wood', 'wheat', 'potato'];
+const STORAGE_CAPACITY = 50;
 const KEPT_CAPACITY = 100;
+const DEFAULT_LIMITS = { wood: 20, wheat: 15, potato: 15 };
 /** Doivent suivre src/game/needs.ts. */
 const MEAL_SECONDS = 200;
+/** Doivent suivre src/game/house.ts. */
+const HOUSE_RESIDENTS = 2;
+const ARRIVAL_SECONDS = 90;
 const STARVE_AFTER = 5;
 const START_SATISFACTION = 70;
 /** Doit suivre TERRITORY_RADIUS (src/game/territory.ts). */
@@ -43,7 +48,7 @@ const FARM_REACH = 7;
 /** Distance du centre d'un entrepôt à laquelle on peut y déposer du bois, marge comprise. */
 const STORE_REACH = 7;
 /** Doit suivre CHOP_REACH (src/game/wood.ts), avec une marge pour le décalage réseau. */
-const CHOP_REACH = 3 + 2;
+const CHOP_REACH = 3.8 + 2;
 /** Doit rester égal à MAX_ROAD_POINTS dans src/game/roads.ts. */
 const MAX_ROAD_POINTS = 200;
 
@@ -110,7 +115,7 @@ function fenceCost(points) {
   return Math.ceil(sections / SECTIONS_PER_WOOD);
 }
 
-/** Un repas pris dans les réserves `food` (diminuées d'autant). */
+/** Un repas pris dans les réserves `food` (diminuées d'autant). Voir serveMeal dans src/game/needs.ts. */
 function serveMeal(needs, food) {
   if (needs.dead) return needs;
   const clamp = (value) => Math.max(0, Math.min(100, value));
@@ -134,7 +139,7 @@ function localAddresses() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS }) {
+function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS, arrivalSeconds = ARRIVAL_SECONDS }) {
   const server = http.createServer(serveFiles(path.resolve(root)));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192 });
   /** socket -> joueur, pour ceux qui ont donné leur nom. */
@@ -159,12 +164,6 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   const regrowing = new Map();
   /** id de joueur -> bois porté (perdu s'il quitte la partie). */
   const carried = new Map();
-  /** id de joueur -> nourriture récoltée. */
-  const food = new Map();
-  const foodOf = (id) => {
-    if (!food.has(id)) food.set(id, { wheat: 0, potato: 0 });
-    return food.get(id);
-  };
   /** Les constructions telles qu'on les envoie à un arrivant : l'âge des cultures, pas notre horloge. */
   const snapshot = () =>
     [...constructions.values()].map(({ sownAt, ...c }) => (c.crop ? { ...c, age: (Date.now() - sownAt) / 1000 } : c));
@@ -182,13 +181,46 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   /** Bois porté par les bûcherons : "maison-habitant" -> quantité. */
   const loads = new Map();
 
-  /** Place libre dans un entrepôt, agrandi s'il est tenu par un magasinier. */
-  const roomIn = (storage) => {
+  /** Place libre pour un objet dans un entrepôt : sous sa limite, et dans la place de l'entrepôt (agrandie par un magasinier). */
+  const capacityOf = (storage) => {
     const ours = [...constructions.values()].filter((c) => allies(storage.owner, c.owner));
     const ids = ours.filter((c) => c.kind === 'storage').map((c) => c.id).sort((a, b) => a - b);
     const keepers = ours.flatMap((c) => c.jobs ?? []).filter((job) => job === 'storekeeper').length;
-    const capacity = ids.indexOf(storage.id) < keepers ? KEPT_CAPACITY : STORAGE_CAPACITY;
-    return Math.max(0, capacity - storage.stock);
+    return ids.indexOf(storage.id) < keepers ? KEPT_CAPACITY : STORAGE_CAPACITY;
+  };
+  const roomIn = (storage, item) => {
+    const capacity = capacityOf(storage);
+    const total = ITEMS.reduce((sum, i) => sum + storage.stock[i], 0);
+    return Math.max(0, Math.min(storage.limits[item] - storage.stock[item], capacity - total));
+  };
+  /** Les entrepôts du village de ce joueur, dans l'ordre de construction. */
+  const storagesOf = (owner) =>
+    [...constructions.values()].filter((c) => c.kind === 'storage' && allies(owner, c.owner)).sort((a, b) => a.id - b.id);
+  /** Range dans les entrepôts du village ; renvoie ce qui a été rangé et les entrepôts changés. */
+  const deposit = (owner, item, amount) => {
+    let left = amount;
+    const touched = [];
+    for (const storage of storagesOf(owner)) {
+      const put = Math.min(left, roomIn(storage, item));
+      if (put <= 0) continue;
+      storage.stock[item] += put;
+      left -= put;
+      touched.push([storage.id, { ...storage.stock }]);
+    }
+    return { stored: amount - left, stocks: touched };
+  };
+  const countOf = (owner, item) => storagesOf(owner).reduce((sum, s) => sum + s.stock[item], 0);
+  /** Retire des entrepôts du village, jusqu'à `amount`. */
+  const withdraw = (owner, item, amount, touched = new Map()) => {
+    let due = amount;
+    for (const storage of storagesOf(owner)) {
+      const used = Math.min(storage.stock[item], due);
+      if (used <= 0) continue;
+      storage.stock[item] -= used;
+      due -= used;
+      touched.set(storage.id, { ...storage.stock });
+    }
+    return touched;
   };
 
   const fellTree = (tree) => {
@@ -213,11 +245,13 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     } else {
       const grown = field.crop;
       if (!grown || Date.now() - field.sownAt < CROPS[grown].seconds * 1000 * growthScale) return;
+      const amount = CROPS[grown].yield;
+      // Sans place dans un entrepôt, la récolte attend dans le champ.
+      const { stored, stocks } = deposit(owner, grown, amount);
+      if (stored === 0) return;
       delete field.crop;
       delete field.sownAt;
-      const amount = CROPS[grown].yield;
-      foodOf(owner)[grown] += amount;
-      broadcast({ type: 'harvested', id: field.id, player: owner, crop: grown, amount });
+      broadcast({ type: 'harvested', id: field.id, player: owner, crop: grown, amount: stored, stocks });
     }
   };
 
@@ -242,7 +276,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const joined = { id: known.get(name) ?? nextId++, name, state: null };
       known.set(name, joined.id);
       players.set(socket, joined);
-      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), food: foodOf(joined.id), felled: [...felled], taken: [...taken], uprooted: [...uprooted], coop: pairs() });
+      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), felled: [...felled], taken: [...taken], uprooted: [...uprooted], coop: pairs() });
       broadcast({ type: 'join', player: joined }, socket);
     } else if (message?.type === 'state' && player) {
       const { x, z, heading, walking } = message;
@@ -267,25 +301,20 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
         // Payée avec le bois porté, puis avec les entrepôts.
         const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : STORAGE_COST;
         const load = carried.get(player.id) ?? 0;
-        const storages = [...constructions.values()].filter((c) => c.kind === 'storage' && allies(player.id, c.owner));
-        if (cost > storages.reduce((sum, s) => sum + s.stock, load)) return;
-        let due = Math.max(0, cost - load);
-        const stocks = [];
-        for (const storage of storages) {
-          const used = Math.min(storage.stock, due);
-          if (used === 0) continue;
-          due -= used;
-          storage.stock -= used;
-          stocks.push([storage.id, storage.stock]);
-        }
+        if (cost > countOf(player.id, 'wood') + load) return;
+        const stocks = [...withdraw(player.id, 'wood', Math.max(0, cost - load))];
         carried.set(player.id, Math.max(0, load - cost));
         broadcast({ type: 'spent', player: player.id, carried: carried.get(player.id), stocks });
       }
       const construction = { id: nextConstructionId++, kind, points, owner: player.id };
-      if (kind === 'storage') construction.stock = 0;
+      if (kind === 'storage') {
+        construction.stock = { wood: 0, wheat: 0, potato: 0 };
+        construction.limits = { ...DEFAULT_LIMITS };
+      }
       if (kind === 'house') {
-        construction.jobs = ['idle', 'idle'];
-        construction.needs = [0, 1].map(() => ({ satisfaction: START_SATISFACTION, missed: 0, dead: false }));
+        // Vide : les habitants arrivent ensuite, un par un.
+        construction.jobs = [];
+        construction.needs = [];
       }
       constructions.set(construction.id, construction);
       // Envoyée à tous, auteur compris : chacun l'applique dans le même ordre.
@@ -319,11 +348,20 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       if (target?.kind !== 'storage' || !allies(player.id, target.owner) || load === 0 || !player.state) return;
       const [[x, z]] = target.points;
       if (Math.hypot(x - player.state.x, z - player.state.z) > STORE_REACH) return;
-      const amount = Math.min(load, roomIn(target));
+      const amount = Math.min(load, roomIn(target, 'wood'));
       if (amount === 0) return;
-      target.stock += amount;
+      target.stock.wood += amount;
       carried.set(player.id, load - amount);
-      broadcast({ type: 'stored', id: target.id, stock: target.stock, player: player.id, carried: load - amount });
+      broadcast({ type: 'stored', id: target.id, stock: { ...target.stock }, player: player.id, carried: load - amount });
+    } else if (message?.type === 'limit' && player) {
+      const target = constructions.get(message.id);
+      const { item, value } = message;
+      if (target?.kind !== 'storage' || !allies(player.id, target.owner) || !ITEMS.includes(item)) return;
+      // La place de l'entrepôt se partage entre tous les objets.
+      const others = ITEMS.reduce((sum, i) => sum + (i === item ? 0 : target.limits[i]), 0);
+      if (!Number.isInteger(value) || value < 0 || value > Math.max(0, capacityOf(target) - others)) return;
+      target.limits[item] = value;
+      broadcast({ type: 'limited', id: target.id, limits: { ...target.limits } });
     } else if ((message?.type === 'sow' || message?.type === 'harvest') && player) {
       const target = constructions.get(message.id);
       if (target?.kind !== 'field' || !allies(player.id, target.owner) || !player.state) return;
@@ -334,8 +372,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const house = constructions.get(message.id);
       const { resident, job } = message;
       if (house?.kind !== 'house' || house.owner !== player.id || !JOBS.includes(job)) return;
-      if (resident !== 0 && resident !== 1) return;
-      if (house.needs[resident].dead) return;
+      if (!house.needs[resident] || house.needs[resident].dead) return;
       house.jobs[resident] = job;
       loads.delete(`${house.id}-${resident}`);
       broadcast({ type: 'job', id: house.id, resident, job });
@@ -360,9 +397,9 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       } else if (action === 'deliver') {
         const load = loads.get(key) ?? 0;
         if (object.kind !== 'storage' || load === 0) return;
-        object.stock += Math.min(load, roomIn(object));
+        object.stock.wood += Math.min(load, roomIn(object, 'wood'));
         loads.delete(key);
-        broadcast({ type: 'stored', id: object.id, stock: object.stock, player: 0, carried: 0 });
+        broadcast({ type: 'stored', id: object.id, stock: { ...object.stock }, player: 0, carried: 0 });
       } else if (job === 'farmer' && object.kind === 'field' && (action === 'sow' || action === 'harvest')) {
         farm(object, action, message.crop, player.id);
       }
@@ -431,7 +468,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const target = constructions.get(message.id);
       if (!target || !allies(player.id, target.owner) || !target.points.some((point) => reaches(player, point))) return;
       // Un entrepôt plein ou un champ semé ne se démolit pas : son contenu serait perdu.
-      if (target.stock > 0 || target.crop) return;
+      if ((target.stock && ITEMS.some((item) => target.stock[item] > 0)) || target.crop) return;
       // Un hôtel de ville : par son seul propriétaire, une fois son terrain vide.
       if (target.kind === 'townhall') {
         const [[hx, hz]] = target.points;
@@ -469,17 +506,34 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     const present = new Set([...players.values()].map((p) => p.id));
     const houses = [...constructions.values()].filter((c) => c.kind === 'house' && present.has(c.owner));
     if (houses.length === 0) return;
+    const touched = new Map();
     for (const house of houses) {
-      house.needs = house.needs.map((needs) => serveMeal(needs, foodOf(house.owner)));
+      // Les repas se prennent dans les entrepôts du village.
+      const food = { wheat: countOf(house.owner, 'wheat'), potato: countOf(house.owner, 'potato') };
+      house.needs = house.needs.map((needs) => serveMeal(needs, food));
+      for (const crop of ['wheat', 'potato']) withdraw(house.owner, crop, countOf(house.owner, crop) - food[crop], touched);
       // Un mort ne travaille plus.
       house.jobs = house.jobs.map((job, i) => (house.needs[i].dead ? 'idle' : job));
     }
     broadcast({
       type: 'meal',
       houses: houses.map(({ id, needs, jobs }) => ({ id, needs, jobs })),
-      food: [...new Set(houses.map((h) => h.owner))].map((owner) => [owner, foodOf(owner)]),
+      stocks: [...touched],
     });
   }, mealSeconds * 1000);
+
+  /** Les habitants s'installent au hasard, un à la fois, dans les maisons des joueurs présents. */
+  const arrivalTick = Math.min(2, arrivalSeconds);
+  const arrivals = setInterval(() => {
+    const present = new Set([...players.values()].map((p) => p.id));
+    for (const house of constructions.values()) {
+      if (house.kind !== 'house' || !present.has(house.owner) || house.jobs.length >= HOUSE_RESIDENTS) continue;
+      if (Math.random() >= arrivalTick / arrivalSeconds) continue;
+      house.jobs.push('idle');
+      house.needs.push({ satisfaction: START_SATISFACTION, missed: 0, dead: false });
+      broadcast({ type: 'arrival', id: house.id, needs: house.needs, jobs: house.jobs });
+    }
+  }, arrivalTick * 1000);
 
   // Écarte les joueurs disparus sans prévenir (Wi-Fi coupé, mise en veille).
   const heartbeat = setInterval(() => {
@@ -496,6 +550,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     new Promise((resolve) => {
       clearInterval(heartbeat);
       clearInterval(meals);
+      clearInterval(arrivals);
       for (const timer of regrowing.values()) clearTimeout(timer);
       for (const socket of sockets.clients) socket.terminate();
       server.close(() => resolve());
@@ -506,6 +561,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     server.once('error', (error) => {
       clearInterval(heartbeat);
       clearInterval(meals);
+      clearInterval(arrivals);
       reject(error);
     });
     server.listen(port, '0.0.0.0', () => resolve({ port: server.address().port, close }));

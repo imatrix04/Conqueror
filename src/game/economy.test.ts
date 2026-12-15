@@ -25,9 +25,9 @@ describe('coût des clôtures', () => {
   });
 
   it('prend le bois porté puis celui des entrepôts', () => {
-    const storages = [{ id: 1, stock: 2 }, { id: 2, stock: 5 }];
+    const storages = [{ id: 1, stock: { wood: 2 } }, { id: 2, stock: { wood: 5 } }];
     expect(pay(3, 9, storages)).toEqual({ carried: 6, stocks: [] });
-    expect(pay(6, 1, storages)).toEqual({ carried: 0, stocks: [[1, 0], [2, 2]] });
+    expect(pay(6, 1, storages)).toEqual({ carried: 0, stocks: [[1, { wood: 0, wheat: 0, potato: 0 }], [2, { wood: 2, wheat: 0, potato: 0 }]] });
     expect(pay(9, 1, storages)).toBeNull();
   });
 });

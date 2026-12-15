@@ -1,5 +1,5 @@
 // Les gestes à la souris hors construction : couper un arbre, ramasser des
-// bûches, déposer son bois à l'entrepôt.
+// bûches, ouvrir l'entrepôt pour le gérer et y déposer son bois.
 import '@babylonjs/core/Culling/ray';
 import type { Camera } from '@babylonjs/core/Cameras/camera';
 import { Matrix } from '@babylonjs/core/Maths/math.vector';
@@ -41,8 +41,8 @@ interface ActionOptions {
   fell(index: number): void;
   take(index: number): void;
   uproot(index: number): void;
-  /** Dépose ce qui rentre, et renvoie le message à afficher. */
-  store(id: number): string;
+  /** Ouvre le menu de gestion d'un entrepôt. */
+  openStorage(id: number): void;
   /** Nos maisons, et l\'ouverture de leur panneau. */
   houses(): readonly { id: number; points: RoadPoint[] }[];
   openHouse(id: number): void;
@@ -63,7 +63,7 @@ interface Target {
 export function createActions(options: ActionOptions): Actions {
   const { scene, camera, canvas, terrain, trees, standing, hasLogs, storages, carried, player, enabled } = options;
   const { hasStump, uproot, fields, farm } = options;
-  const { swing, shake, fell, take, store, houses, openHouse } = options;
+  const { swing, shake, fell, take, openStorage, houses, openHouse } = options;
   const message = document.querySelector<HTMLElement>('#message')!;
   let messageTime = 0;
   const say = (text: string) => {
@@ -132,7 +132,7 @@ export function createActions(options: ActionOptions): Actions {
     if (!target) return;
     if (!target.inReach) {
       holding = false;
-      return say('Trop loin : approche-toi.');
+      return;
     }
     if (target.kind === 'tree' || target.kind === 'stump') {
       if (target.kind === 'stump' && carried() + WOOD_PER_STUMP > CARRY_MAX) {
@@ -154,10 +154,8 @@ export function createActions(options: ActionOptions): Actions {
       if (carried() + LOGS_PER_TREE > CARRY_MAX) return say('Tu es trop chargé : dépose ton bois à l’entrepôt.');
       say(`+${LOGS_PER_TREE} bois`);
       take(target.key);
-    } else if (carried() === 0) {
-      say('Tu ne portes pas de bois.');
     } else {
-      say(store(target.key));
+      openStorage(target.key);
     }
   };
 
@@ -184,8 +182,7 @@ export function createActions(options: ActionOptions): Actions {
         if (kind === 'stump' && hasStump(index)) {
           const count = (stumpHits.get(index) ?? 0) + 1;
           stumpHits.set(index, count);
-          if (count < HITS_TO_UPROOT) say(`Souche : ${count}/${HITS_TO_UPROOT}`);
-          else {
+          if (count >= HITS_TO_UPROOT) {
             say(`Souche arrachée : +${WOOD_PER_STUMP} bois`);
             stumpHits.delete(index);
             holding = false;
@@ -197,8 +194,7 @@ export function createActions(options: ActionOptions): Actions {
           const count = (hits.get(index) ?? 0) + 1;
           hits.set(index, count);
           shake(index);
-          if (count < HITS_TO_FELL) say(`Coup de hache ${count}/${HITS_TO_FELL}`);
-          else {
+          if (count >= HITS_TO_FELL) {
             say('L’arbre tombe !');
             // Repoussé, il faudra de nouveau tous ses coups.
             hits.delete(index);

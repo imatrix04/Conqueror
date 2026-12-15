@@ -2,6 +2,7 @@
 // Le serveur refait les mêmes calculs : voir electron/server.cjs.
 import type { Kind } from './constructions';
 import type { RoadPoint } from './roads';
+import { countOf, withdraw, type Shelf, type Stock } from './stock';
 
 /** Longueur d'une travée de clôture, d'un poteau au suivant. */
 export const FENCE_SECTION = 1.6;
@@ -35,21 +36,12 @@ export function buildCost(kind: Kind, path: readonly RoadPoint[]): number {
 export interface Payment {
   /** Bois porté restant. */
   carried: number;
-  /** Nouveau stock des entrepôts mis à contribution. */
-  stocks: [id: number, stock: number][];
+  /** Nouveau contenu des entrepôts mis à contribution. */
+  stocks: [id: number, stock: Stock][];
 }
 
 /** Paie avec le bois porté, puis avec les entrepôts. `null` s'il n'y a pas assez. */
-export function pay(cost: number, carried: number, storages: readonly { id: number; stock?: number }[]): Payment | null {
-  const total = storages.reduce((sum, s) => sum + (s.stock ?? 0), carried);
-  if (cost > total) return null;
-  let due = Math.max(0, cost - carried);
-  const stocks: Payment['stocks'] = [];
-  for (const { id, stock = 0 } of storages) {
-    const taken = Math.min(stock, due);
-    if (taken === 0) continue;
-    due -= taken;
-    stocks.push([id, stock - taken]);
-  }
-  return { carried: Math.max(0, carried - cost), stocks };
+export function pay(cost: number, carried: number, storages: readonly Shelf[]): Payment | null {
+  if (cost > countOf(storages, 'wood') + carried) return null;
+  return { carried: Math.max(0, carried - cost), stocks: withdraw(storages, 'wood', Math.max(0, cost - carried)) };
 }

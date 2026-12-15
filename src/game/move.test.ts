@@ -4,7 +4,7 @@ import { movedPoints, moveProblem } from './move';
 import { footprint, storagePoints } from './storage';
 
 const hall: Construction = { id: 1, kind: 'townhall', owner: 1, points: storagePoints([0, 0], 0) };
-const shed: Construction = { id: 2, kind: 'storage', owner: 1, stock: 4, points: storagePoints([10, 0], 0) };
+const shed: Construction = { id: 2, kind: 'storage', owner: 1, stock: { wood: 4 }, points: storagePoints([10, 0], 0) };
 const fence: Construction = { id: 3, kind: 'fence', owner: 1, points: [[-2, 8], [0, 8], [2, 8]] };
 const context = (player = { x: 0, z: 5 }) => ({
   constructions: [hall, shed, fence],

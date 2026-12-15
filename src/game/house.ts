@@ -5,6 +5,8 @@ export const HOUSE_WIDTH = 5;
 export const HOUSE_DEPTH = 4;
 /** Adultes logés par maison. Évoluera (agrandissements, familles). */
 export const HOUSE_RESIDENTS = 2;
+/** Attente moyenne avant qu'un nouvel habitant s'installe. Voir aussi electron/server.cjs. */
+export const ARRIVAL_SECONDS = 90;
 
 /** Vitesse de promenade, et durée d'une pause entre deux trajets. */
 const STROLL_SPEED = 0.8;

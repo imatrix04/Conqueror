@@ -8,7 +8,7 @@ export const CROPS: Record<Crop, { name: string; seconds: number; yield: number 
 };
 
 /** Distance au bord du champ à laquelle on peut semer ou récolter. */
-export const FARM_REACH = 1.5;
+export const FARM_REACH = 2.2;
 
 /** 0 semé, 1 germé, 2 en pousse, 3 mûr. */
 export type Stage = 0 | 1 | 2 | 3;

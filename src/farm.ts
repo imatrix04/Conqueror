@@ -7,6 +7,8 @@ interface FarmOptions {
   player(): { x: number; z: number };
   fields(): readonly Construction[];
   sow(id: number, crop: Crop): void;
+  /** Place restante dans les entrepôts pour cette récolte. */
+  room(crop: Crop): number;
   harvest(id: number): void;
 }
 
@@ -17,7 +19,7 @@ export interface Farm {
   update(): void;
 }
 
-export function createFarm({ player, fields, sow, harvest }: FarmOptions): Farm {
+export function createFarm({ player, fields, sow, harvest, room }: FarmOptions): Farm {
   const picker = document.querySelector<HTMLElement>('#sow')!;
   const buttons = [...picker.querySelectorAll<HTMLButtonElement>('button[data-crop]')];
   let chosen: number | null = null;
@@ -52,6 +54,7 @@ export function createFarm({ player, fields, sow, harvest }: FarmOptions): Farm 
       const age = (Date.now() - (field.sownAt ?? 0)) / 1000;
       const { name, yield: amount } = CROPS[field.crop];
       if (stageOf(field.crop, age) < 3) return `${name} : prêt dans ${timeLeft(field.crop, age)} s`;
+      if (room(field.crop) === 0) return `Aucune place pour du ${name.toLowerCase()} : bâtis un entrepôt ou relève sa limite.`;
       harvest(id);
       return `Récolte : +${amount} ${name.toLowerCase()}`;
     },

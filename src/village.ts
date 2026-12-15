@@ -2,8 +2,9 @@
 // et diffuse leurs positions aux autres.
 import type { Construction } from './game/constructions';
 import { CROPS, stageOf, type Crop, type Food } from './game/farming';
-import { HOUSE_RESIDENTS, residentPose, type ResidentPose } from './game/house';
-import { isKept, roomIn, stepWorker, WORKER_SPEED, type Job, type Task, type Worker, type WorkerWorld } from './game/jobs';
+import { residentPose, type ResidentPose } from './game/house';
+import { isKept, stepWorker, WORKER_SPEED, type Job, type Task, type Worker, type WorkerWorld } from './game/jobs';
+import { roomFor, type Item } from './game/stock';
 import { movePlayer, PLAYER_RADIUS, PLAYER_SPEED } from './game/movement';
 import { findPath, type Obstacles } from './game/path';
 import { riverDistance, RIVER_HALF_WIDTH } from './game/rivers';
@@ -65,8 +66,8 @@ export function createVillage(options: VillageOptions): Village {
   const sleepers = new Map<string, Villager & { time: number }>();
   const houses = () => constructions().filter((c) => c.kind === 'house');
   const storages = () => constructions().filter((c) => c.kind === 'storage' && isAlly(builder(), c.owner));
-  const withRoom = () =>
-    storages().filter((s) => roomIn(s.stock ?? 0, isKept(s.id, constructions(), (o) => isAlly(builder(), o))) > 0);
+  const kept = (id: number) => isKept(id, constructions(), (o) => isAlly(builder(), o));
+  const withRoom = (item: Item = 'wood') => storages().filter((s) => roomFor(s, item, kept(s.id)) > 0);
 
   /** Devant la façade d'un bâtiment. */
   const front = (c: Construction, out = 0.9, across = 0): RoadPoint => {
@@ -118,8 +119,10 @@ export function createVillage(options: VillageOptions): Village {
     const fields = constructions().filter((c) => c.kind === 'field' && isAlly(builder(), c.owner));
     const ripe = (f: Construction) => f.crop !== undefined && stageOf(f.crop, (Date.now() - (f.sownAt ?? 0)) / 1000) === 3;
     const current = (id: number) => constructions().find((c) => c.id === id);
-    const todo = fields.filter((f) => (ripe(f) || !f.crop) && !claimed(f.points[0]));
-    const field = nearest(todo.filter(ripe).length > 0 ? todo.filter(ripe) : todo, worker, (f) => f.points[0]);
+    // Une récolte sans place où la ranger attend dans le champ.
+    const harvestable = (f: Construction) => ripe(f) && withRoom(f.crop).length > 0;
+    const todo = fields.filter((f) => (harvestable(f) || !f.crop) && !claimed(f.points[0]));
+    const field = nearest(todo.filter(harvestable).length > 0 ? todo.filter(harvestable) : todo, worker, (f) => f.points[0]);
     if (!field) return null;
     const harvesting = ripe(field);
     return {
@@ -236,7 +239,7 @@ export function createVillage(options: VillageOptions): Village {
   const rest = (dt: number) => {
     const bedtime = options.bedtime();
     for (const house of houses()) {
-      for (let resident = 0; resident < HOUSE_RESIDENTS; resident++) {
+      for (let resident = 0; resident < (house.jobs?.length ?? 0); resident++) {
         const key = keyOf(house.id, resident);
         let sleeper = sleepers.get(key);
         if (bedtime) {
@@ -280,7 +283,7 @@ export function createVillage(options: VillageOptions): Village {
       const mine = houses().filter((h) => h.owner === builder().me);
       const present = new Set<string>();
       for (const house of mine) {
-        for (let resident = 0; resident < HOUSE_RESIDENTS; resident++) {
+        for (let resident = 0; resident < (house.jobs?.length ?? 0); resident++) {
           const job = house.jobs?.[resident] ?? 'idle';
           if (job === 'idle') continue;
           const key = keyOf(house.id, resident);

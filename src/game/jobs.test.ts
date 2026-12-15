@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { roomIn, stepWorker, storageCapacity, WORKER_SPEED, type Task, type Worker, type WorkerWorld } from './jobs';
+import { stepWorker, WORKER_SPEED, type Task, type Worker, type WorkerWorld } from './jobs';
 import type { RoadPoint } from './roads';
+import { roomFor, storageCapacity } from './stock';
 
 const walk = (from: Worker, [x, z]: RoadPoint, dt: number) => {
   const distance = Math.hypot(x - from.x, z - from.z);
@@ -10,10 +11,11 @@ const walk = (from: Worker, [x, z]: RoadPoint, dt: number) => {
 
 describe('travail des habitants', () => {
   it('agrandit un entrepôt tenu par un magasinier', () => {
-    expect(storageCapacity(false)).toBe(40);
+    expect(storageCapacity(false)).toBe(50);
     expect(storageCapacity(true)).toBe(100);
-    expect(roomIn(38, false)).toBe(2);
-    expect(roomIn(38, true)).toBe(62);
+    const full = { stock: { wood: 38 }, limits: { wood: 100 } };
+    expect(roomFor(full, 'wood', false)).toBe(12);
+    expect(roomFor(full, 'wood', true)).toBe(62);
   });
 
   it('fait aller au travail, travailler, puis rapporter', () => {

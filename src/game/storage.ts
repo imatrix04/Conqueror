@@ -20,7 +20,7 @@ export const isPlot = ({ kind }: { kind?: Kind }) =>
 /** Un bâtiment posé ; sans `kind`, on le prend pour un entrepôt. */
 export type Building = { points: readonly RoadPoint[]; kind?: Kind };
 /** Distance à laquelle on peut déposer son bois. Voir aussi electron/server.cjs. */
-export const STORE_REACH = 2.5;
+export const STORE_REACH = 3.2;
 
 export interface Footprint {
   x: number;

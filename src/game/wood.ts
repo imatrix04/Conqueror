@@ -2,7 +2,7 @@
 import type { Tree } from './trees';
 
 /** Distance maximale au tronc pour donner un coup de hache. Voir aussi electron/server.cjs. */
-export const CHOP_REACH = 3;
+export const CHOP_REACH = 3.8;
 export const HITS_TO_FELL = 4;
 /** Bois porté au maximum. Voir aussi electron/server.cjs. */
 export const CARRY_MAX = 9;

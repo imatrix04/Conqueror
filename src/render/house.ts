@@ -232,7 +232,7 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
       for (const [key, { id, points }] of wanted) if (!built.has(key)) built.set(key, build(points, id));
       const present = new Set<string>();
       for (const { id, people } of houses) {
-        for (let i = 0; i < HOUSE_RESIDENTS; i++) {
+        for (let i = 0; i < people.length; i++) {
           const key = `${id}-${i}`;
           present.add(key);
           if (!residents.has(key)) {
@@ -263,7 +263,7 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
     },
     update(dt, pose) {
       for (const { id, people } of houses) {
-        for (let i = 0; i < HOUSE_RESIDENTS; i++) {
+        for (let i = 0; i < people.length; i++) {
           const key = `${id}-${i}`;
           const character = residents.get(key);
           if (!character) continue;

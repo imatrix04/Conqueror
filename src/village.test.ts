@@ -3,7 +3,7 @@ import type { Construction } from './game/constructions';
 import { footprint, footprintPoint } from './game/storage';
 import { createVillage } from './village';
 
-const house: Construction = { id: 1, kind: 'house', owner: 1, points: [[0, 0], [0, 1]] };
+const house: Construction = { id: 1, kind: 'house', owner: 1, points: [[0, 0], [0, 1]], jobs: ['idle', 'idle'] };
 
 const village = (bedtime: () => boolean) =>
   createVillage({

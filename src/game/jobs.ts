@@ -11,24 +11,11 @@ export const JOB_NAMES: Record<Job, string> = {
   storekeeper: 'Magasinier',
 };
 
-/** Bois qu'un entrepôt peut contenir, sans et avec un magasinier. */
-export const STORAGE_CAPACITY = 40;
-export const KEPT_CAPACITY = 100;
-
 export const WORKER_SPEED = 2.2;
 /** Distance à partir de laquelle on est arrivé. */
 const ARRIVED = 0.3;
 /** Au-delà, le trajet est jugé impossible (bloqué par un obstacle) et abandonné. */
 const GIVE_UP = 45;
-
-export function storageCapacity(kept: boolean): number {
-  return kept ? KEPT_CAPACITY : STORAGE_CAPACITY;
-}
-
-/** Bois qu'on peut encore déposer. */
-export function roomIn(stock: number, kept: boolean): number {
-  return Math.max(0, storageCapacity(kept) - stock);
-}
 
 /**
  * Un entrepôt est tenu s'il y a assez de magasiniers : ils prennent les

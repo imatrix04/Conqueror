@@ -8,6 +8,7 @@ import { makeRoadPath, roadAt, type RoadPoint } from './game/roads';
 import { snapToRoad } from './game/snap';
 import { fenceCost, HOUSE_COST, STORAGE_COST } from './game/economy';
 import type { River } from './game/rivers';
+import { totalOf } from './game/stock';
 import { pathHitsStorage, ROAD_CLEARANCE, storageObstacle, storagePoints, footprint, distanceToFootprint, corners, isPlot } from './game/storage';
 import type { Tree } from './game/trees';
 import type { Terrain } from './game/terrain';
@@ -292,7 +293,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
         (c) => (c.kind === 'storage' || c.kind === 'house') && distanceToFootprint(footprint(c.points, c.kind), clicked[0], clicked[1]) < 0.6,
       );
       if (building) {
-        if (building.stock) hint.textContent = 'Cet entrepôt contient du bois : il ne peut pas être démoli.';
+        if (totalOf(building.stock ?? {}) > 0) hint.textContent = 'Cet entrepôt n’est pas vide : il ne peut pas être démoli.';
         else erase(building.id);
         return;
       }

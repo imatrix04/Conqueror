@@ -2,13 +2,14 @@
 import type { PlayerState } from '../game/movement';
 import type { Construction, Kind } from '../game/constructions';
 import type { RoadPoint } from '../game/roads';
-import type { Crop, Food } from '../game/farming';
+import type { Crop } from '../game/farming';
+import type { Item, Stock } from '../game/stock';
 import type { Job } from '../game/jobs';
 import type { Needs } from '../game/needs';
 import type { ResidentState } from '../village';
 
 /** Doit rester égal à PROTOCOL dans electron/server.cjs. */
-export const PROTOCOL = 12;
+export const PROTOCOL = 13;
 export const DEFAULT_PORT = 7777;
 export const MAX_NAME = 16;
 
@@ -38,8 +39,6 @@ export interface Welcome {
   taken: number[];
   /** Arbres dont la souche a été arrachée : ils ne repousseront pas. */
   uprooted: number[];
-  /** Nos réserves de nourriture, si l'on revient dans la partie. */
-  food: Food;
 }
 
 export type ServerMessage =
@@ -54,14 +53,19 @@ export type ServerMessage =
   | { type: 'uprooted'; tree: number; player: number }
   | { type: 'regrown'; tree: number }
   /** Un joueur a payé une construction. */
-  | { type: 'spent'; player: number; carried: number; stocks: [id: number, stock: number][] }
-  | { type: 'stored'; id: number; stock: number; player: number; carried: number }
+  | { type: 'spent'; player: number; carried: number; stocks: [id: number, stock: Stock][] }
+  | { type: 'stored'; id: number; stock: Stock; player: number; carried: number }
+  /** Un joueur a changé la limite d'un objet dans un entrepôt. */
+  | { type: 'limited'; id: number; limits: Stock }
   | { type: 'job'; id: number; resident: number; job: Job }
+  /** Un nouvel habitant s'installe : l'état de toute la maison. */
+  | { type: 'arrival'; id: number; needs: Needs[]; jobs: Job[] }
   | { type: 'residents'; states: ResidentState[] }
-  /** L'heure du repas : l'état des habitants et les réserves restantes. */
-  | { type: 'meal'; houses: { id: number; needs: Needs[]; jobs: Job[] }[]; food: [player: number, food: Food][] }
+  /** L'heure du repas : l'état des habitants et le contenu des entrepôts entamés. */
+  | { type: 'meal'; houses: { id: number; needs: Needs[]; jobs: Job[] }[]; stocks: [id: number, stock: Stock][] }
   | { type: 'sown'; id: number; crop: Crop }
-  | { type: 'harvested'; id: number; player: number; crop: Crop; amount: number }
+  /** `amount` récolté ; `stocks` : les entrepôts où il a été rangé. */
+  | { type: 'harvested'; id: number; player: number; crop: Crop; amount: number; stocks: [id: number, stock: Stock][] }
   | { type: 'coop'; pairs: [number, number][] }
   | { type: 'coop-request'; from: number }
   | { type: 'coop-refused'; by: number }
@@ -77,6 +81,8 @@ export type ClientMessage =
   | { type: 'take'; tree: number; x: number; z: number }
   | { type: 'uproot'; tree: number; x: number; z: number }
   | { type: 'store'; id: number }
+  /** Fixe la limite d'un objet dans un entrepôt. */
+  | { type: 'limit'; id: number; item: Item; value: number }
   | { type: 'job'; id: number; resident: number; job: Job }
   /** Ce qu'un de nos habitants vient de faire. `target` : arbre, entrepôt ou champ. */
   | { type: 'work'; id: number; resident: number; action: 'fell' | 'deliver' | 'sow' | 'harvest'; target: number; crop?: Crop }

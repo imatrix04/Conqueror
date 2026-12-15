@@ -3,6 +3,7 @@ import { MAP_SIZE } from './core';
 import type { Job } from './jobs';
 import type { Needs } from './needs';
 import type { Crop } from './farming';
+import type { Stock } from './stock';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
 import { MAX_ROAD_POINTS, resample, roadAt, ROAD_HALF_WIDTH, type Road, type RoadPoint } from './roads';
 import { TREE_RADIUS, type Tree } from './trees';
@@ -23,8 +24,10 @@ export interface Construction extends Road {
   needs?: Needs[];
   /** Numéro du joueur qui l'a construite. */
   owner?: number;
-  /** Bois entreposé, pour un entrepôt. */
-  stock?: number;
+  /** Ce qui est entreposé, pour un entrepôt. */
+  stock?: Partial<Stock>;
+  /** Limite choisie pour chaque objet, pour un entrepôt (sans limite si absente). */
+  limits?: Partial<Stock>;
   /** Ce qui pousse dans un champ, et quand il a été semé (horloge de ce poste, ms). */
   crop?: Crop;
   sownAt?: number;
