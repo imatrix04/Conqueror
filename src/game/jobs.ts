@@ -2,7 +2,7 @@
 import type { Construction } from './constructions';
 import type { RoadPoint } from './roads';
 
-export type Job = 'idle' | 'farmer' | 'lumberjack' | 'storekeeper' | 'miller';
+export type Job = 'idle' | 'farmer' | 'lumberjack' | 'storekeeper' | 'miller' | 'miner';
 
 export const JOB_NAMES: Record<Job, string> = {
   idle: 'Sans métier',
@@ -10,6 +10,7 @@ export const JOB_NAMES: Record<Job, string> = {
   lumberjack: 'Bûcheron',
   storekeeper: 'Magasinier',
   miller: 'Meunier',
+  miner: 'Mineur',
 };
 
 export const WORKER_SPEED = 2.2;
@@ -32,9 +33,19 @@ export function isRunning(mill: number, constructions: readonly Construction[], 
   return isStaffed(mill, 'mill', 'miller', constructions, allied);
 }
 
+/** Une scierie est en activité s'il y a assez de bûcherons : ils prennent les scieries dans l'ordre de leur construction. */
+export function isSawing(sawmill: number, constructions: readonly Construction[], allied: (owner?: number) => boolean): boolean {
+  return isStaffed(sawmill, 'sawmill', 'lumberjack', constructions, allied);
+}
+
+/** Une carrière est en activité s'il y a assez de mineurs : ils prennent les carrières dans l'ordre de leur construction. */
+export function isQuarrying(quarry: number, constructions: readonly Construction[], allied: (owner?: number) => boolean): boolean {
+  return isStaffed(quarry, 'quarry', 'miner', constructions, allied);
+}
+
 function isStaffed(
   id: number,
-  kind: 'storage' | 'mill',
+  kind: 'storage' | 'mill' | 'sawmill' | 'quarry',
   job: Job,
   constructions: readonly Construction[],
   allied: (owner?: number) => boolean,

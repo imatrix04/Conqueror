@@ -1,6 +1,7 @@
 // Règles et données du monde, sans aucune dépendance à l'affichage :
 // le futur serveur multijoueur pourra importer ce dossier tel quel.
 import { generateRivers, riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
+import { generateRocks, onMountain, type Mountain, type Rock } from './rocks';
 import { createTerrain, type Terrain } from './terrain';
 import { generateTrees, type Tree } from './trees';
 
@@ -8,6 +9,9 @@ export interface World {
   seed: number;
   rivers: River[];
   trees: Tree[];
+  /** Rochers à miner, et petites montagnes qui en portent plus. */
+  rocks: Rock[];
+  mountains: Mountain[];
   terrain: Terrain;
   spawn: { x: number; z: number };
 }
@@ -27,5 +31,8 @@ function findSpawn(rivers: readonly River[]): { x: number; z: number } {
 export function createWorld(seed: number): World {
   const rivers = generateRivers(seed);
   const spawn = findSpawn(rivers);
-  return { seed, rivers, spawn, trees: generateTrees(seed, rivers, spawn), terrain: createTerrain(seed, rivers) };
+  const { rocks, mountains } = generateRocks(seed, rivers, spawn);
+  // Pas d'arbres sur le cœur d'une montagne.
+  const trees = generateTrees(seed, rivers, spawn, (x, z) => onMountain(mountains, x, z, 0.7));
+  return { seed, rivers, spawn, trees, rocks, mountains, terrain: createTerrain(seed, rivers, mountains) };
 }

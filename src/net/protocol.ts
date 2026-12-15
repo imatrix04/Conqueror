@@ -11,7 +11,7 @@ import type { AnimalState } from '../game/animals';
 import type { ResidentState } from '../village';
 
 /** Doit rester égal à PROTOCOL dans electron/server.cjs. */
-export const PROTOCOL = 16;
+export const PROTOCOL = 18;
 export const DEFAULT_PORT = 7777;
 export const MAX_NAME = 16;
 
@@ -41,6 +41,8 @@ export interface Welcome {
   taken: number[];
   /** Arbres dont la souche a été arrachée : ils ne repousseront pas. */
   uprooted: number[];
+  /** Pierre déjà tirée de chaque rocher : [numéro du rocher, quantité]. */
+  mined: [rock: number, amount: number][];
   /** Métiers voulus par chaque village (numéro du village, quotas). */
   quotas: [team: number, quotas: Quotas][];
   /** Le joueur dont le poste fait vivre les animaux, et ce qu'on sait d'eux. */
@@ -58,6 +60,8 @@ export type ServerMessage =
   | { type: 'felled'; tree: number }
   | { type: 'taken'; tree: number; player: number }
   | { type: 'uprooted'; tree: number; player: number }
+  /** Une charge de pierre tirée d'un rocher, et les entrepôts où elle a été rangée. */
+  | { type: 'mined'; rock: number; amount: number; player: number; stocks: [id: number, stock: Stock][] }
   | { type: 'regrown'; tree: number }
   /** Un joueur a payé une construction. */
   | { type: 'spent'; player: number; carried: number; stocks: [id: number, stock: Stock][] }
@@ -98,13 +102,15 @@ export type ClientMessage =
   | { type: 'fell'; tree: number; x: number; z: number }
   | { type: 'take'; tree: number; x: number; z: number }
   | { type: 'uproot'; tree: number; x: number; z: number }
+  /** La position du rocher permet au serveur de vérifier la portée. */
+  | { type: 'mine'; rock: number; x: number; z: number }
   | { type: 'store'; id: number }
   /** Fixe la limite d'un objet dans un entrepôt. */
   | { type: 'limit'; id: number; item: Item; value: number }
   /** Nombre d'habitants voulus pour un métier. */
   | { type: 'quota'; job: WorkJob; count: number }
   /** Ce qu'un de nos habitants vient de faire. `target` : arbre, entrepôt ou champ. */
-  | { type: 'work'; id: number; resident: number; action: 'fell' | 'deliver' | 'sow' | 'harvest'; target: number; crop?: Crop }
+  | { type: 'work'; id: number; resident: number; action: 'fell' | 'deliver' | 'sow' | 'harvest' | 'mine'; target: number; crop?: Crop; x?: number; z?: number }
   | { type: 'residents'; states: ResidentState[] }
   | { type: 'sow'; id: number; crop: Crop }
   | { type: 'harvest'; id: number }

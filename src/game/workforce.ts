@@ -4,10 +4,10 @@
 import type { Job } from './jobs';
 
 export type WorkJob = Exclude<Job, 'idle'>;
-export const WORK_JOBS: readonly WorkJob[] = ['farmer', 'lumberjack', 'storekeeper', 'miller'];
+export const WORK_JOBS: readonly WorkJob[] = ['farmer', 'lumberjack', 'storekeeper', 'miller', 'miner'];
 export type Quotas = Record<WorkJob, number>;
 
-export const noQuotas = (): Quotas => ({ farmer: 0, lumberjack: 0, storekeeper: 0, miller: 0 });
+export const noQuotas = (): Quotas => ({ farmer: 0, lumberjack: 0, storekeeper: 0, miller: 0, miner: 0 });
 /** Plafond d'un quota, pour borner ce qu'un joueur peut demander. */
 export const MAX_QUOTA = 50;
 

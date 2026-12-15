@@ -8,6 +8,7 @@ import type { RoadPoint } from './game/roads';
 import { FARM_REACH } from './game/farming';
 import { distanceToFootprint, footprint, STORE_REACH } from './game/storage';
 import type { Terrain } from './game/terrain';
+import { HITS_TO_MINE, rockRadius, type Rock } from './game/rocks';
 import type { Tree } from './game/trees';
 import { CARRY_MAX, CHOP_REACH, HITS_TO_FELL, HITS_TO_UPROOT, LOGS_PER_TREE, pileCenter, WOOD_PER_STUMP } from './game/wood';
 import { rayCylinder } from './render/picking';
@@ -28,6 +29,12 @@ interface ActionOptions {
   hasLogs(index: number): boolean;
   /** Vrai si l'arbre abattu a encore sa souche. */
   hasStump(index: number): boolean;
+  /** Les rochers du monde, la pierre qu'il reste dans chacun, et la place pour en ranger. */
+  rocks: readonly Rock[];
+  rockLeft(index: number): number;
+  stoneRoom(): number;
+  /** Tire une charge de pierre du rocher. */
+  mine(index: number): void;
   storages(): readonly { id: number; points: RoadPoint[] }[];
   fields(): readonly { id: number; points: RoadPoint[] }[];
   /** Semer ou récolter : renvoie le message à afficher. */
@@ -62,7 +69,7 @@ export interface Actions {
 }
 
 interface Target {
-  kind: 'tree' | 'stump' | 'logs' | 'storage' | 'field' | 'house' | 'wolf' | 'sheep';
+  kind: 'tree' | 'stump' | 'logs' | 'storage' | 'field' | 'house' | 'wolf' | 'sheep' | 'rock';
   /** Numéro d'arbre, ou identifiant d'entrepôt ou de champ. */
   key: number;
   inReach: boolean;
@@ -71,7 +78,8 @@ interface Target {
 
 export function createActions(options: ActionOptions): Actions {
   const { scene, camera, canvas, terrain, trees, standing, hasLogs, storages, carried, player, enabled } = options;
-  const { hasStump, uproot, fields, farm } = options;
+  const { hasStump, uproot, fields, farm, rocks, rockLeft, stoneRoom, mine } = options;
+  const rockHits = new Map<number, number>();
   const { swing, face, shake, fell, take, openStorage, houses, openHouse, animals, strike, shear } = options;
   const message = document.querySelector<HTMLElement>('#message')!;
   let messageTime = 0;
@@ -85,7 +93,7 @@ export function createActions(options: ActionOptions): Actions {
   let mouse = { x: 0, y: 0 };
   let holding = false;
   let cooldown = 0;
-  let impact: { kind: 'tree' | 'stump' | 'wolf'; index: number; time: number } | null = null;
+  let impact: { kind: 'tree' | 'stump' | 'wolf' | 'rock'; index: number; time: number } | null = null;
   const stumpHits = new Map<number, number>();
 
   /** Ce qui est sous la souris : d'abord ce qui est à portée, puis le plus proche. */
@@ -126,6 +134,12 @@ export function createActions(options: ActionOptions): Actions {
       const reach = Math.hypot(animal.x - from.x, animal.z - from.z) <= (wolf ? AXE_REACH : SHEAR_REACH);
       consider(animal.kind, animal.id, animal.x, animal.z, wolf ? 0.65 : 0.6, wolf ? 1 : 0.9, reach);
     }
+    rocks.forEach((rock, index) => {
+      if (rockLeft(index) <= 0) return;
+      const radius = rockRadius(rock);
+      const near = Math.hypot(rock.x - from.x, rock.z - from.z) <= CHOP_REACH + radius;
+      consider('rock', index, rock.x, rock.z, radius * 1.2 + 0.15, (rock.mountain ? 1.2 : 0.9) * rock.scale + 0.3, near);
+    });
     trees.forEach((tree, index) => {
       const near = Math.hypot(tree.x - from.x, tree.z - from.z);
       if (standing(index)) consider('tree', index, tree.x, tree.z, tree.scale * 1.2, tree.scale * 7, near <= CHOP_REACH);
@@ -164,6 +178,16 @@ export function createActions(options: ActionOptions): Actions {
       face(sheep);
       const text = shear(target.key);
       if (text) say(text);
+      return;
+    }
+    if (target.kind === 'rock') {
+      if (stoneRoom() <= 0) {
+        holding = false;
+        return say('Aucun entrepôt n’a de place pour de la pierre : bâtis-en un ou relève sa limite.');
+      }
+      cooldown = SWING;
+      impact = { kind: 'rock', index: target.key, time: IMPACT };
+      swing(rocks[target.key]);
       return;
     }
     if (target.kind === 'tree' || target.kind === 'stump') {
@@ -216,6 +240,16 @@ export function createActions(options: ActionOptions): Actions {
           const wolf = animals().find((a) => a.id === index);
           const at = player();
           if (wolf && Math.hypot(wolf.x - at.x, wolf.z - at.z) <= AXE_REACH + 0.4) strike(index);
+        }
+        // Un autre joueur a pu vider le rocher entre-temps.
+        if (kind === 'rock' && rockLeft(index) > 0) {
+          const count = (rockHits.get(index) ?? 0) + 1;
+          rockHits.set(index, count);
+          if (count >= HITS_TO_MINE) {
+            rockHits.delete(index);
+            holding = false;
+            mine(index);
+          }
         }
         if (kind === 'stump' && hasStump(index)) {
           const count = (stumpHits.get(index) ?? 0) + 1;

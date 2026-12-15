@@ -24,6 +24,7 @@
       <span title="Blé"><svg viewBox="0 0 32 32" aria-hidden="true"><path stroke="#c99b3a" stroke-width="2" d="M16 30V10"/><g fill="#f2c94c"><ellipse cx="16" cy="6" rx="3" ry="5"/><ellipse cx="11" cy="12" rx="3" ry="5" transform="rotate(-35 11 12)"/><ellipse cx="21" cy="12" rx="3" ry="5" transform="rotate(35 21 12)"/><ellipse cx="11" cy="20" rx="3" ry="5" transform="rotate(-35 11 20)"/><ellipse cx="21" cy="20" rx="3" ry="5" transform="rotate(35 21 20)"/></g></svg><b id="res-wheat">0</b></span>
       <span title="Farine"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#e9dfc4" stroke="#8a7a52" stroke-width="2" d="M9 9c0-3 14-3 14 0l3 17c0 3-20 3-20 0z"/><path fill="#8a7a52" d="M11 8h10v3H11z"/><circle cx="16" cy="19" r="4" fill="#cdbf98"/></svg><b id="res-flour">0</b></span>
       <span title="Laine"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="#f4f1e4" stroke="#b9b29a" stroke-width="1.5"><circle cx="11" cy="17" r="6"/><circle cx="17" cy="12" r="6.5"/><circle cx="22" cy="18" r="6"/><circle cx="16" cy="21" r="6"/></g></svg><b id="res-wool">0</b></span>
+      <span title="Pierre"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#9a968c" stroke="#6f6c64" stroke-width="2" d="M4 25l5-12 8-5 9 6 3 11z"/><path fill="#b9b5a8" d="M9 13l8-5 4 4-8 5z"/></svg><b id="res-stone">0</b></span>
       <span title="Patates"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="18" rx="12" ry="9" fill="#c99a5b" transform="rotate(-18 16 18)"/><g fill="#8a6236"><circle cx="12" cy="16" r="1.4"/><circle cx="19" cy="21" r="1.4"/><circle cx="22" cy="14" r="1.4"/></g></svg><b id="res-potato">0</b></span>
     </div>
     <div id="health" hidden title="Points de vie"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#e8675a" d="M16 28C5 20 3 13 3 10a6.5 6.5 0 0 1 13-1.5A6.5 6.5 0 0 1 29 10c0 3-2 10-13 18z"/></svg><span class="gauge"><i></i></span><b>20 / 20</b></div>
@@ -111,6 +112,36 @@
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 20h42v22H3z"/><path fill="#a2764a" d="M3 26h42v3H3zM3 35h42v3H3z"/><path fill="#6e4a2c" d="M6 18h4v24H6zM22 18h4v24h-4zM38 18h4v24h-4z"/><g fill="#f1ecde"><ellipse cx="15" cy="30" rx="7" ry="5"/><circle cx="9" cy="28" r="3.5" fill="#3b3532"/></g></svg>
           <b>Pré</b>
           <span>5 bois</span>
+        </button>
+        <button type="button" data-tool="sawmill">
+          <kbd>C</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6b4a30" d="M3 20L24 8l21 12v3H3z"/><path fill="#9a6b3f" d="M7 23h34v18H7z"/><path fill="#5e3d25" d="M7 23h3v18H7zM38 23h3v18h-3z"/><circle cx="24" cy="31" r="8" fill="#c3cad2" stroke="#6c737b" stroke-width="2"/><circle cx="24" cy="31" r="2.5" fill="#6c737b"/><path fill="#d9b078" d="M10 37h10v3H10z"/></svg>
+          <b>Scierie</b>
+          <span>10 bois</span>
+        </button>
+        <button type="button" data-tool="quarry">
+          <kbd>K</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#7a5a3a" d="M3 20L24 12l21 8v3H3z"/><path fill="#8c8a84" d="M5 23h38v18H5z"/><path fill="#7b7973" d="M5 31h38v4H5z"/><path fill="#b9b5aa" d="M9 33h12v8H9zM23 36h10v5H23z"/><path stroke="#5e3d25" stroke-width="3" stroke-linecap="round" d="M30 18l10 14"/><path stroke="#c3cad2" stroke-width="3" stroke-linecap="round" d="M26 17l8-2"/></svg>
+          <b>Carrière</b>
+          <span>12 bois</span>
+        </button>
+        <button type="button" data-tool="raise">
+          <kbd>U</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 40c8 0 10-24 21-24s13 24 21 24z"/><path fill="#6d4a2c" d="M3 40h42v4H3z"/><path fill="#ffd98a" d="M24 3l8 9h-5v6h-6v-6h-5z"/></svg>
+          <b>Monter</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="lower">
+          <kbd>J</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 22h42v6c-8 0-10 14-21 14S11 28 3 28z"/><path fill="#6d4a2c" d="M3 28c8 0 10 14 21 14s13-14 21-14v16H3z"/><path fill="#ffd98a" d="M24 20l8-9h-5V5h-6v6h-5z" transform="rotate(180 24 12)"/></svg>
+          <b>Creuser</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="level">
+          <kbd>L</kbd>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6d4a2c" d="M3 30h42v14H3z"/><path fill="#79ad4b" d="M3 26h42v6H3z"/><path fill="#ffd98a" d="M8 12h32v4H8zM8 19h32v4H8z"/></svg>
+          <b>Aplanir</b>
+          <span>Gratuit</span>
         </button>
       </div>
       <p id="build-hint"></p>

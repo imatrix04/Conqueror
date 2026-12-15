@@ -1,5 +1,6 @@
 import { MAP_SIZE, MARGIN, seededRandom } from './core';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
+import { mountainBump, type Mountain } from './rocks';
 
 const CELLS = 120;
 const CELL = MAP_SIZE / CELLS;
@@ -53,7 +54,7 @@ function heightInTriangle([a, b, c]: Triangle, x: number, z: number): number | n
   return u * a[1] + v * b[1] + w * c[1];
 }
 
-export function createTerrain(seed: number, rivers: readonly River[]): Terrain {
+export function createTerrain(seed: number, rivers: readonly River[], mountains: readonly Mountain[] = []): Terrain {
   const random = seededRandom(seed);
   const noise = createNoise(random);
 
@@ -65,7 +66,7 @@ export function createTerrain(seed: number, rivers: readonly River[]): Terrain {
     // Hors de la carte, des collines montent pour fermer l'horizon.
     const outside = Math.max(Math.abs(x), Math.abs(z)) - MAP_SIZE / 2;
     const hills = smoothstep(0, MARGIN * 0.6, outside) * (3 + noise(x / 22, z / 22) * 9);
-    const land = BANK_HEIGHT + (relief + hills) * awayFromRiver;
+    const land = BANK_HEIGHT + (relief + hills) * awayFromRiver + mountainBump(mountains, x, z);
     const inChannel = 1 - smoothstep(RIVER_HALF_WIDTH * 0.4, RIVER_HALF_WIDTH + 1, distance);
     return land + (RIVER_BED - land) * inChannel;
   };

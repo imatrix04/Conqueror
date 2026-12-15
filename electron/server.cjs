@@ -7,18 +7,25 @@ const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
 /** À changer quand les messages ou la génération du monde changent : voir src/net/protocol.ts. */
-const PROTOCOL = 16;
+const PROTOCOL = 18;
 const DEFAULT_PORT = 7777;
 const MAX_PLAYERS = 12;
 const MAX_NAME = 16;
-const MAX_CONSTRUCTIONS = 400;
+const MAX_CONSTRUCTIONS = 1500;
 /** Doit suivre BUILD_RANGE (src/game/constructions.ts), avec une marge pour le décalage réseau. */
 const REACH = 14 + 3;
-const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house', 'lamp', 'mill', 'pasture'];
+const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house', 'lamp', 'mill', 'pasture', 'sawmill', 'quarry', 'raise', 'lower', 'level'];
 const HOUSE_COST = 8;
 const LAMP_COST = 1;
 const MILL_COST = 12;
 const PASTURE_COST = 5;
+const SAWMILL_COST = 10;
+const QUARRY_COST = 12;
+/** Doivent suivre src/game/sawmill.ts. */
+const SAWMILL_RADIUS = 16;
+const FOREST_REGROW_SECONDS = 40;
+/** Doit suivre src/game/quarry.ts. */
+const QUARRY_RADIUS = 18;
 /** Doivent suivre src/game/animals.ts. */
 const AXE_REACH = 2.8;
 const SHEAR_REACH = 2.8;
@@ -28,9 +35,9 @@ const MILL_SECONDS = 20;
 const MILL_WHEAT = 2;
 const MILL_FLOUR = 1;
 /** Doivent suivre src/game/jobs.ts et src/game/stock.ts. */
-const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper', 'miller'];
+const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper', 'miller', 'miner'];
 /** Doivent suivre src/game/workforce.ts et src/game/people.ts. */
-const WORK_JOBS = ['farmer', 'lumberjack', 'storekeeper', 'miller'];
+const WORK_JOBS = ['farmer', 'lumberjack', 'storekeeper', 'miller', 'miner'];
 const MAX_QUOTA = 50;
 const noise = (a, b) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
 const skillOf = (seed, house, resident, job) => noise(((seed % 977) + house * 13) * 5 + resident, 20 + WORK_JOBS.indexOf(job));
@@ -47,10 +54,10 @@ function assignJobs(candidates, quotas) {
   }
   return result;
 }
-const ITEMS = ['wood', 'wheat', 'potato', 'flour', 'wool'];
+const ITEMS = ['wood', 'wheat', 'potato', 'flour', 'wool', 'stone'];
 const STORAGE_CAPACITY = 50;
 const KEPT_CAPACITY = 100;
-const DEFAULT_LIMITS = { wood: 18, wheat: 10, potato: 10, flour: 6, wool: 6 };
+const DEFAULT_LIMITS = { wood: 16, wheat: 8, potato: 8, flour: 6, wool: 6, stone: 6 };
 /** Doivent suivre src/game/needs.ts. */
 const MEAL_SECONDS = 200;
 /** Doivent suivre src/game/house.ts. */
@@ -78,6 +85,10 @@ const FARM_REACH = 7;
 const STORE_REACH = 7;
 /** Doit suivre CHOP_REACH (src/game/wood.ts), avec une marge pour le décalage réseau. */
 const CHOP_REACH = 3.8 + 2;
+/** Doivent suivre src/game/rocks.ts : portée d'un rocher (gros rochers compris), pierre par charge, et plafond par rocher. */
+const MINE_REACH = 8;
+const STONE_PER_MINING = 2;
+const MAX_ROCK_STONE = 40;
 /** Doit rester égal à MAX_ROAD_POINTS dans src/game/roads.ts. */
 const MAX_ROAD_POINTS = 200;
 
@@ -168,7 +179,7 @@ function localAddresses() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS, arrivalSeconds = ARRIVAL_SECONDS, millSeconds = MILL_SECONDS }) {
+function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS, arrivalSeconds = ARRIVAL_SECONDS, millSeconds = MILL_SECONDS, forestSeconds = FOREST_REGROW_SECONDS }) {
   const server = http.createServer(serveFiles(path.resolve(root)));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192 });
   /** socket -> joueur, pour ceux qui ont donné leur nom. */
@@ -189,6 +200,8 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   const taken = new Set();
   /** Arbres dont la souche a été arrachée. */
   const uprooted = new Set();
+  /** Numéro de rocher -> pierre déjà tirée. */
+  const mined = new Map();
   /** Arbre abattu -> minuterie de sa repousse. */
   const regrowing = new Map();
   /** id de joueur -> bois porté (perdu s'il quitte la partie). */
@@ -208,7 +221,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   /** Métiers voulus par chaque village (clé : le plus petit numéro de joueur du village). */
   const quotas = new Map();
   const teamOf = (owner) => Math.min(owner, partners.get(owner) ?? owner);
-  const quotasOf = (team) => quotas.get(team) ?? { farmer: 0, lumberjack: 0, storekeeper: 0, miller: 0 };
+  const quotasOf = (team) => quotas.get(team) ?? { farmer: 0, lumberjack: 0, storekeeper: 0, miller: 0, miner: 0 };
   /**
    * Redistribue les métiers de tous les villages. Diffuse ce qui a changé, ou tout
    * si `force` (quotas modifiés).
@@ -278,6 +291,17 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     const total = ITEMS.reduce((sum, i) => sum + storage.stock[i], 0);
     return Math.max(0, Math.min(storage.limits[item] - storage.stock[item], capacity - total));
   };
+  /** Une charge de pierre tirée d'un rocher : rangée directement dans les entrepôts du village, s'il y a de la place. */
+  const mineRock = (owner, by, rock) => {
+    if (!Number.isInteger(rock) || rock < 0 || rock > 10000) return;
+    const done = mined.get(rock) ?? 0;
+    const amount = Math.min(STONE_PER_MINING, MAX_ROCK_STONE - done);
+    if (amount <= 0) return;
+    const { stored, stocks } = deposit(owner, 'stone', amount);
+    if (stored === 0) return;
+    mined.set(rock, done + stored);
+    broadcast({ type: 'mined', rock, amount: stored, player: by, stocks });
+  };
   /** Les entrepôts du village de ce joueur, dans l'ordre de construction. */
   const storagesOf = (owner) =>
     [...constructions.values()].filter((c) => c.kind === 'storage' && allies(owner, c.owner)).sort((a, b) => a.id - b.id);
@@ -308,7 +332,22 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     return touched;
   };
 
-  const fellTree = (tree) => {
+  /** Les scieries en activité (assez de bûcherons), parmi lesquelles `owner` : toutes si `owner` est omis. */
+  const sawingMills = (owner) =>
+    [...constructions.values()].filter(
+      (c) => c.kind === 'sawmill' && (owner === undefined || allies(owner, c.owner)) && isStaffed(c, 'sawmill', 'lumberjack'),
+    );
+  const inForest = (mills, x, z, slack = 0) =>
+    Number.isFinite(x) && Number.isFinite(z) && mills.some(({ points: [[mx, mz]] }) => Math.hypot(x - mx, z - mz) <= SAWMILL_RADIUS + slack);
+
+  /** Les carrières en activité (assez de mineurs), parmi lesquelles `owner`. */
+  const workingQuarries = (owner) =>
+    [...constructions.values()].filter((c) => c.kind === 'quarry' && allies(owner, c.owner) && isStaffed(c, 'quarry', 'miner'));
+  const inQuarry = (quarries, x, z, slack = 0) =>
+    Number.isFinite(x) && Number.isFinite(z) && quarries.some(({ points: [[qx, qz]] }) => Math.hypot(x - qx, z - qz) <= QUARRY_RADIUS + slack);
+
+  /** Un arbre abattu repousse ; dans la forêt d'une scierie en activité, il est replanté bien plus vite. */
+  const fellTree = (tree, x, z) => {
     felled.add(tree);
     broadcast({ type: 'felled', tree });
     const regrow = () => {
@@ -317,7 +356,8 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       regrowing.delete(tree);
       broadcast({ type: 'regrown', tree });
     };
-    regrowing.set(tree, setTimeout(regrow, regrowSeconds * 1000));
+    const seconds = inForest(sawingMills(), x, z, 1) ? forestSeconds : regrowSeconds;
+    regrowing.set(tree, setTimeout(regrow, seconds * 1000));
   };
 
   /** Semer ou récolter, pour le compte d'un joueur (lui-même ou son fermier). */
@@ -362,7 +402,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       known.set(name, joined.id);
       players.set(socket, joined);
       elect(socket);
-      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), felled: [...felled], taken: [...taken], uprooted: [...uprooted], coop: pairs(), quotas: [...quotas], keeper, animals: animalList });
+      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), felled: [...felled], taken: [...taken], uprooted: [...uprooted], mined: [...mined], coop: pairs(), quotas: [...quotas], keeper, animals: animalList });
       broadcast({ type: 'join', player: joined }, socket);
     } else if (message?.type === 'state' && player) {
       const { x, z, heading, walking } = message;
@@ -373,7 +413,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const { kind, points } = message;
       if (constructions.size >= MAX_CONSTRUCTIONS || !KINDS.includes(kind) || !validRoad(points)) return;
       // Un lampadaire n'a que son pied et son point d'appui.
-      if (kind === 'lamp' && points.length !== 2) return;
+      if ((kind === 'lamp' || kind === 'raise' || kind === 'lower' || kind === 'level') && points.length !== 2) return;
       if (!points.every((point) => reaches(player, point))) return;
       // Un hôtel de ville par joueur ; le reste sur son terrain ou celui du partenaire.
       const halls = [...constructions.values()].filter((c) => c.kind === 'townhall');
@@ -385,9 +425,9 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
         const ours = halls.filter((h) => allies(player.id, h.owner));
         if (!points.every((point) => ours.some((h) => near(h, point, TERRITORY_RADIUS + 0.5)))) return;
       }
-      if (kind === 'fence' || kind === 'storage' || kind === 'house' || kind === 'lamp' || kind === 'mill' || kind === 'pasture') {
+      if (kind === 'fence' || kind === 'storage' || kind === 'house' || kind === 'lamp' || kind === 'mill' || kind === 'pasture' || kind === 'sawmill' || kind === 'quarry') {
         // Payée avec le bois porté, puis avec les entrepôts.
-        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : kind === 'lamp' ? LAMP_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : STORAGE_COST;
+        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : kind === 'lamp' ? LAMP_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : kind === 'sawmill' ? SAWMILL_COST : kind === 'quarry' ? QUARRY_COST : STORAGE_COST;
         const load = carried.get(player.id) ?? 0;
         if (cost > countOf(player.id, 'wood') + load) return;
         const stocks = [...withdraw(player.id, 'wood', Math.max(0, cost - load))];
@@ -396,7 +436,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       }
       const construction = { id: nextConstructionId++, kind, points, owner: player.id };
       if (kind === 'storage') {
-        construction.stock = { wood: 0, wheat: 0, potato: 0, flour: 0, wool: 0 };
+        construction.stock = { wood: 0, wheat: 0, potato: 0, flour: 0, wool: 0, stone: 0 };
         construction.limits = { ...DEFAULT_LIMITS };
       }
       if (kind === 'house') {
@@ -411,7 +451,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const { tree, x, z } = message;
       if (!Number.isInteger(tree) || tree < 0 || tree > 10000 || felled.has(tree) || !player.state) return;
       if (!(Math.hypot(x - player.state.x, z - player.state.z) <= CHOP_REACH)) return;
-      fellTree(tree);
+      fellTree(tree, x, z);
     } else if (message?.type === 'uproot' && player) {
       const { tree, x, z } = message;
       const load = carried.get(player.id) ?? 0;
@@ -422,6 +462,10 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       regrowing.delete(tree);
       carried.set(player.id, load + WOOD_PER_STUMP);
       broadcast({ type: 'uprooted', tree, player: player.id });
+    } else if (message?.type === 'mine' && player) {
+      const { rock, x, z } = message;
+      if (!player.state || !(Math.hypot(x - player.state.x, z - player.state.z) <= MINE_REACH)) return;
+      mineRock(player.id, player.id, rock);
     } else if (message?.type === 'take' && player) {
       const { tree, x, z } = message;
       const load = carried.get(player.id) ?? 0;
@@ -495,10 +539,17 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const object = constructions.get(target);
       if (action === 'fell') {
         if (job !== 'lumberjack' || !Number.isInteger(target) || target < 0 || target > 10000 || felled.has(target)) return;
-        fellTree(target);
+        // Un bûcheron n'abat que dans la forêt d'une scierie en activité du village.
+        if (!inForest(sawingMills(player.id), message.x, message.z, 1.5)) return;
+        fellTree(target, message.x, message.z);
         taken.add(target);
         loads.set(key, LOGS_PER_TREE);
         broadcast({ type: 'taken', tree: target, player: 0 });
+      } else if (action === 'mine') {
+        // Un mineur ne tire que de la pierre de la zone d'une carrière en activité du village.
+        const [x, z] = [message.x, message.z];
+        if (job !== 'miner' || !inQuarry(workingQuarries(player.id), x, z, 1.5)) return;
+        mineRock(player.id, 0, target);
       } else if (!object || !allies(player.id, object.owner) || !close(object)) {
         return;
       } else if (action === 'deliver') {
@@ -582,7 +633,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       if (target.kind === 'townhall') {
         const [[hx, hz]] = target.points;
         const inside = [...constructions.values()].some(
-          (c) => c.kind !== 'townhall' && c.points.some(([x, z]) => Math.hypot(x - hx, z - hz) <= TERRITORY_RADIUS),
+          (c) => c.kind !== 'townhall' && !['raise', 'lower', 'level'].includes(c.kind) && c.points.some(([x, z]) => Math.hypot(x - hx, z - hz) <= TERRITORY_RADIUS),
         );
         if (target.owner !== player.id || inside) return;
       }

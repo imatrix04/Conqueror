@@ -1,3 +1,4 @@
+import { emptyStock } from './stock';
 import { describe, expect, it } from 'vitest';
 import { buildCost, fenceCost, fenceSections, FENCE_SECTION, pay } from './economy';
 import { resample, type RoadPoint } from './roads';
@@ -27,7 +28,7 @@ describe('coût des clôtures', () => {
   it('prend le bois porté puis celui des entrepôts', () => {
     const storages = [{ id: 1, stock: { wood: 2 } }, { id: 2, stock: { wood: 5 } }];
     expect(pay(3, 9, storages)).toEqual({ carried: 6, stocks: [] });
-    expect(pay(6, 1, storages)).toEqual({ carried: 0, stocks: [[1, { wood: 0, wheat: 0, potato: 0, flour: 0, wool: 0 }], [2, { wood: 2, wheat: 0, potato: 0, flour: 0, wool: 0 }]] });
+    expect(pay(6, 1, storages)).toEqual({ carried: 0, stocks: [[1, emptyStock()], [2, { ...emptyStock(), wood: 2 }]] });
     expect(pay(9, 1, storages)).toBeNull();
   });
 });

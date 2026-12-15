@@ -7,6 +7,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import { MAP_SIZE, MARGIN, seededRandom } from '../game/core';
 import { riverDistance, RIVER_HALF_WIDTH, WATER_LEVEL, type River } from '../game/rivers';
 import type { Road } from '../game/roads';
+import { onMountain, type Mountain } from '../game/rocks';
 import { createNoise, type Terrain, type Triangle } from '../game/terrain';
 import type { World } from '../game/world';
 import { applyTriangles, flatMaterial } from './lowpoly';
@@ -22,12 +23,14 @@ const MEADOW_SHADES = hex(['#8aac42', '#9cb847', '#b0c24e', '#c2c958']);
 /** Sol de sous-bois, au pied des arbres. */
 const FOREST_SHADES = hex(['#3f6c32', '#487634', '#527f36']);
 const SLOPE_SHADES = hex(['#7d8a45', '#8b8a50']);
+/** Cœur d'une montagne : roche nue. */
+const ROCK_SHADES = hex(['#8c8a84', '#9a978f', '#a8a59b', '#b6b2a6']);
 const SAND_SHADES = hex(['#dcc483', '#d2b876']);
 const WET_SAND_SHADE = Color3.FromHexString('#ab925f');
 const RIVER_BED_SHADE = Color3.FromHexString('#6f6a4c');
 
 /** Couleur de chaque triangle du sol, selon l'eau, les arbres, la pente et la hauteur. */
-function createPalette(rivers: readonly River[], trees: readonly PlantedTree[], random: () => number) {
+function createPalette(rivers: readonly River[], trees: readonly PlantedTree[], mountains: readonly Mountain[], random: () => number) {
   const noise = createNoise(random);
   // Les arbres rangés par cases, pour retrouver vite les voisins d'un point.
   const cell = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
@@ -59,6 +62,7 @@ function createPalette(rivers: readonly River[], trees: readonly PlantedTree[], 
       if (y < WATER_LEVEL - 0.35) return RIVER_BED_SHADE;
       return y < WATER_LEVEL + 0.08 ? WET_SAND_SHADE : pick(SAND_SHADES, grain);
     }
+    if (onMountain(mountains, x, z)) return pick(ROCK_SHADES, grain);
     if (shaded(x, z) > 0) return pick(FOREST_SHADES, grain);
     // Pente : la composante verticale de la normale du triangle.
     const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -124,11 +128,11 @@ export interface MapView {
   reshape(roads: readonly Road[]): void;
 }
 
-export function createMap(scene: Scene, { seed, terrain, rivers, trees }: World, shadows: ShadowGenerator): MapView {
+export function createMap(scene: Scene, { seed, terrain, rivers, trees, mountains }: World, shadows: ShadowGenerator): MapView {
   const random = seededRandom(seed + 1);
   const inside = trees.map((tree) => ({ ...tree, y: terrain.heightAt(tree.x, tree.z), decor: false }));
   const planted = [...inside, ...plantDecor(terrain, rivers, random)];
-  const shadeOf = createPalette(rivers, planted, random);
+  const shadeOf = createPalette(rivers, planted, mountains, random);
   const ground = createGround(scene, terrain.triangles, shadeOf);
   createGround(scene, terrain.surroundings, shadeOf);
   const reshapeDecor = createDecor(scene, terrain, rivers, shadows, random);

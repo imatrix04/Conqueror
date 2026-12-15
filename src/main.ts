@@ -12,9 +12,10 @@ import { movePlayer, type PlayerState } from './game/movement';
 import type { Construction, Kind } from './game/constructions';
 import { buildCost, pay, type Payment } from './game/economy';
 import { applyRoads, type RoadPoint } from './game/roads';
+import { isRelief, RELIEF_RADIUS, type Stamp } from './game/relief';
 import { createCameraControl, relativeToCamera } from './camera';
 import { createActions } from './chop';
-import { isKept, isRunning, JOB_NAMES, type Job } from './game/jobs';
+import { isKept, isQuarrying, isRunning, isSawing, JOB_NAMES, type Job } from './game/jobs';
 import { assignJobs, MAX_QUOTA, noQuotas, WORK_JOBS, type Quotas, type WorkJob } from './game/workforce';
 import { applyStocks, countOf, deposit, foodIn, ITEM_NAMES, ITEMS, limitsOf, maxLimit, roomFor, stockOf, storageCapacity, withdraw, type Item, type Stock } from './game/stock';
 import { ARRIVAL_SECONDS, HOUSE_RESIDENTS } from './game/house';
@@ -49,6 +50,13 @@ import { createRangeCircle } from './render/range';
 import { createNameTag, createOthers, vestColor } from './render/others';
 import { createLampLayer } from './render/lamps';
 import { createMillLayer } from './render/mill';
+import { createSawmillLayer } from './render/sawmill';
+import { createQuarryLayer } from './render/quarry';
+import { FOREST_REGROW_SECONDS, inForest, SAWMILL_RADIUS } from './game/sawmill';
+import { QUARRY_RADIUS } from './game/quarry';
+import { createRockLayer } from './render/rocks';
+import type { Tree } from './game/trees';
+import { rockObstacles, STONE_PER_MINING } from './game/rocks';
 import { grind, MILL_SECONDS as GRIND_SECONDS } from './game/mill';
 import { createRoadLayer } from './render/roads';
 import { settings } from './settings';
@@ -144,7 +152,12 @@ function startGame({ name, seed, connection, invite }: Session): void {
   /** En solo : temps restant avant la repousse de chaque arbre abattu. */
   const regrowing = new Map<number, number>();
   /** Arbres et souches : on ne construit pas dessus. */
-  let obstacles = world.trees;
+  /** Pierre déjà tirée de chaque rocher (numéro -> quantité). */
+  const mined = new Map<number, number>();
+  const rockLeft = (index: number) => Math.max(0, (world.rocks[index]?.stone ?? 0) - (mined.get(index) ?? 0));
+  /** Les rochers restants : ils barrent le passage comme des troncs. */
+  let rockBlockers: Tree[] = rockObstacles(world.rocks, rockLeft);
+  let obstacles = [...world.trees, ...rockBlockers];
   /** Les entrepôts où l\'on peut puiser : les siens et ceux du partenaire. */
   const ourStorages = () => storages.filter((s) => isAlly(builder(), s.owner));
   const wood = () => countOf(ourStorages(), 'wood') + carried;
@@ -153,6 +166,29 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const townHallLayer = createTownHallLayer(scene, terrain, shadows);
   const lampLayer = createLampLayer(scene, terrain, shadows);
   const millLayer = createMillLayer(scene, terrain, shadows);
+  const sawmillLayer = createSawmillLayer(scene, terrain, shadows);
+  /** Les scieries : la scie tourne tant qu'un bûcheron les tient. */
+  const showSawmills = () =>
+    sawmillLayer.show(
+      constructions
+        .filter((c) => c.kind === 'sawmill')
+        .map((c) => ({ id: c.id, points: c.points, running: isSawing(c.id, constructions, (owner) => isAlly(builder(), owner)) })),
+    );
+  const quarryLayer = createQuarryLayer(scene, terrain, shadows);
+  /** Les carrières : le treuil tourne tant qu'un mineur les tient. */
+  const showQuarries = () =>
+    quarryLayer.show(
+      constructions
+        .filter((c) => c.kind === 'quarry')
+        .map((c) => ({ id: c.id, points: c.points, running: isQuarrying(c.id, constructions, (owner) => isAlly(builder(), owner)) })),
+    );
+  /** Temps avant qu'un arbre abattu repousse : vite dans la forêt d'une scierie en activité. */
+  const regrowIn = (tree: number) => {
+    const { x, z } = world.trees[tree];
+    const active = constructions.filter((c) => c.kind === 'sawmill' && isSawing(c.id, constructions, (owner) => isAlly(builder(), owner)));
+    return inForest(active, x, z, 1) ? FOREST_REGROW_SECONDS : REGROW_SECONDS;
+  };
+  const rockLayer = createRockLayer(scene, terrain, shadows, world.rocks);
   /** Les moulins, avec ou sans meunier : leurs ailes tournent ou non. */
   const showMills = () =>
     millLayer.show(
@@ -319,6 +355,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     const updates = new Map(changed.map((h) => [h.id, h.jobs]));
     constructions = constructions.map((c) => (updates.has(c.id) ? { ...c, jobs: updates.get(c.id) } : c));
     showMills();
+    showSawmills();
+    showQuarries();
     showHouse();
     showWood();
     showManage();
@@ -409,6 +447,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     constructions = constructions.map((c) => (updates.has(c.id) ? { ...c, ...updates.get(c.id)! } : c));
     if (!connection) reassignHere();
     showMills();
+    showSawmills();
+    showQuarries();
     showHouses(constructions);
     showHouse();
     showResources();
@@ -458,6 +498,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     set('wheat', food().wheat);
     set('potato', food().potato);
     set('flour', countOf(ourStorages(), 'flour'));
+    set('stone', countOf(ourStorages(), 'stone'));
     set('wool', countOf(ourStorages(), 'wool'));
     document.querySelector<HTMLElement>('#resources')!.hidden = false;
   };
@@ -487,11 +528,27 @@ function startGame({ name, seed, connection, invite }: Session): void {
     // Le fagot sur le dos montre ce que l'on porte.
     character.carry(carried);
   };
-  let standingTrees = world.trees;
+  let standingTrees = [...world.trees, ...rockBlockers];
+  /** Après qu'un rocher a perdu de la pierre : sa taille, et le passage qu'il barre. */
+  const refreshRocks = () => {
+    rockBlockers = rockObstacles(world.rocks, rockLeft);
+    rockLayer.show(rockLeft);
+    refreshTrees();
+  };
+  rockLayer.show(rockLeft);
+  /** Une charge de pierre tirée d'un rocher, par nous ou par un autre joueur. */
+  const minedStone = (rock: number, amount: number, stocks: [number, Stock][], byMe: boolean) => {
+    mined.set(rock, (mined.get(rock) ?? 0) + amount);
+    setStocks(stocks);
+    refreshRocks();
+    if (byMe) warn(`+${amount} pierre`);
+  };
+  /** Place dans nos entrepôts pour de la pierre. */
+  const stoneRoom = () => ourStorages().reduce((sum, s) => sum + roomFor(s, 'stone', kept(s.id)), 0);
   /** Après un arbre abattu ou des travaux : arbres, souches et bûches. */
   const refreshTrees = () => {
-    standingTrees = world.trees.filter((_, index) => !felled.has(index));
-    obstacles = world.trees.filter((_, index) => !felled.has(index) || !uprooted.has(index));
+    standingTrees = [...world.trees.filter((_, index) => !felled.has(index)), ...rockBlockers];
+    obstacles = [...world.trees.filter((_, index) => !felled.has(index) || !uprooted.has(index)), ...rockBlockers];
     map.forest.reshape(
       (index) => felled.has(index),
       (tree) => terrain.heightAt(tree.x, tree.z),
@@ -508,7 +565,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     buildings = next.filter(isSolid);
     // Le sol est aussi aplani (et l'herbe retirée) sous les bâtiments.
     const flattened = [...roads, ...next.filter(isPlot).map((b) => ({ id: b.id, points: padOf(b.points, b.kind) }))];
-    applyRoads(terrain, flattened, world.rivers);
+    applyRoads(terrain, flattened, world.rivers, next.filter((c): c is Construction & Stamp => isRelief(c.kind)));
     map.reshape(flattened);
     roadLayer.show(roads);
     fenceLayer.show(fences);
@@ -517,6 +574,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     lampLayer.show(next.filter((c) => c.kind === 'lamp'));
     pastureLayer.show(next.filter((c) => c.kind === 'pasture'));
     showMills();
+    showSawmills();
+    showQuarries();
     showHouses(next);
     showHouse();
     showFields();
@@ -608,6 +667,13 @@ function startGame({ name, seed, connection, invite }: Session): void {
     houseLayer,
     lampLayer,
     millLayer,
+    sawmillLayer,
+    quarryLayer,
+    quarryRings: Array.from({ length: 6 }, () => createRangeCircle(scene, terrain, QUARRY_RADIUS, new Color3(0.7, 0.75, 0.85))),
+    quarryPreview: createRangeCircle(scene, terrain, QUARRY_RADIUS, new Color3(0.7, 0.75, 0.85)),
+    forestRings: Array.from({ length: 6 }, () => createRangeCircle(scene, terrain, SAWMILL_RADIUS, new Color3(0.95, 0.75, 0.35))),
+    forestPreview: createRangeCircle(scene, terrain, SAWMILL_RADIUS, new Color3(0.95, 0.75, 0.35)),
+    reliefPreview: createRangeCircle(scene, terrain, RELIEF_RADIUS, new Color3(0.85, 0.65, 0.4)),
     pastureLayer,
     range: createRangeCircle(scene, terrain),
     territory: createRangeCircle(scene, terrain, TERRITORY_RADIUS, new Color3(0.45, 0.75, 1)),
@@ -727,6 +793,19 @@ function startGame({ name, seed, connection, invite }: Session): void {
     standing: (index) => !felled.has(index),
     hasLogs: (index) => felled.has(index) && !taken.has(index),
     hasStump: (index) => felled.has(index) && !uprooted.has(index),
+    rocks: world.rocks,
+    rockLeft,
+    stoneRoom,
+    mine: (index) => {
+      const rock = world.rocks[index];
+      if (!connection) {
+        const made = deposit(ourStorages(), 'stone', Math.min(STONE_PER_MINING, rockLeft(index)), kept);
+        if (made.stored > 0) minedStone(index, made.stored, made.stocks, true);
+        return;
+      }
+      connection.send({ type: 'state', ...player, walking: false });
+      connection.send({ type: 'mine', rock: index, x: rock.x, z: rock.z });
+    },
     uproot: (index) => {
       if (!connection) return uprootStump(index, true);
       const { x, z } = world.trees[index];
@@ -767,7 +846,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     shake: (index) => map.forest.shake(index),
     fell: (index) => {
       if (!connection) {
-        regrowing.set(index, REGROW_SECONDS);
+        regrowing.set(index, regrowIn(index));
         return fellTree(index);
       }
       const { x, z } = world.trees[index];
@@ -782,12 +861,24 @@ function startGame({ name, seed, connection, invite }: Session): void {
     builder,
     constructions: () => constructions,
     trees: world.trees,
+    blockers: () => rockBlockers,
+    rocks: world.rocks,
+    rockLeft,
+    mine: (house, resident, rock) => {
+      const { x, z } = world.rocks[rock];
+      if (connection) return connection.send({ type: 'work', id: house, resident, action: 'mine', target: rock, x, z });
+      const made = deposit(ourStorages(), 'stone', Math.min(STONE_PER_MINING, rockLeft(rock)), kept);
+      if (made.stored > 0) minedStone(rock, made.stored, made.stocks, false);
+    },
     standing: (index) => !felled.has(index),
     rivers: world.rivers,
     food,
     fell: (house, resident, tree) => {
-      if (connection) return connection.send({ type: 'work', id: house, resident, action: 'fell', target: tree });
-      regrowing.set(tree, REGROW_SECONDS);
+      if (connection) {
+        const { x, z } = world.trees[tree];
+        return connection.send({ type: 'work', id: house, resident, action: 'fell', target: tree, x, z });
+      }
+      regrowing.set(tree, regrowIn(tree));
       fellTree(tree);
       taken.add(tree);
       refreshTrees();
@@ -812,6 +903,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     connection.welcome.felled.forEach((index) => felled.add(index));
     connection.welcome.taken.forEach((index) => taken.add(index));
     connection.welcome.uprooted.forEach((index) => uprooted.add(index));
+    connection.welcome.mined.forEach(([rock, amount]) => mined.set(rock, amount));
+    refreshRocks();
     setConstructions(
       connection.welcome.constructions.map((c) => (c.crop ? { ...c, sownAt: Date.now() - (c.age ?? 0) * 1000 } : c)),
     );
@@ -857,6 +950,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
           if (keeping && sheep) sheep.wool = 0;
         } else if (message.type === 'sown') setCrop(message.id, message.crop);
         else if (message.type === 'harvested') harvested(message.id, message.stocks);
+        else if (message.type === 'mined') minedStone(message.rock, message.amount, message.stocks, message.player === id);
         else if (message.type === 'stocks') setStocks(message.stocks);
         else if (message.type === 'limited') setLimits(message.id, message.limits);
         else if (message.type === 'coop') {
@@ -897,6 +991,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     camera.target.set(player.x, camera.target.y + (ground + 1 - camera.target.y) * Math.min(1, dt * 6), player.z);
     daynight.update(dt, player, terrain.heightAt);
     millLayer.update(dt);
+    sawmillLayer.update(dt);
+    quarryLayer.update(dt);
     lampLayer.setNight(daylightAt(daynight.hour()).night);
     if (keeping) {
       const events = animals.step(dt, {

@@ -6,8 +6,9 @@ import type { Scene } from '@babylonjs/core/scene';
 import { blockingTrees, inRange, makeFencePath, snapToFence, type Construction, type Kind } from './game/constructions';
 import { makeRoadPath, roadAt, type RoadPoint } from './game/roads';
 import { snapToRoad } from './game/snap';
-import { fenceCost, HOUSE_COST, LAMP_COST, MILL_COST, PASTURE_COST, STORAGE_COST } from './game/economy';
+import { fenceCost, HOUSE_COST, LAMP_COST, MILL_COST, PASTURE_COST, QUARRY_COST, SAWMILL_COST, STORAGE_COST } from './game/economy';
 import { lampObstacle, lampPoints } from './game/lamps';
+import { isRelief, reliefObstacle, reliefPoints, RELIEF_RADIUS } from './game/relief';
 import type { River } from './game/rivers';
 import { totalOf } from './game/stock';
 import { pathHitsStorage, ROAD_CLEARANCE, storageObstacle, storagePoints, footprint, distanceToFootprint, corners, isPlot } from './game/storage';
@@ -25,6 +26,10 @@ import type { HouseLayer } from './render/house';
 import type { LampLayer } from './render/lamps';
 import type { MillLayer } from './render/mill';
 import type { PastureLayer } from './render/pasture';
+import type { SawmillLayer } from './render/sawmill';
+import type { QuarryLayer } from './render/quarry';
+import { SAWMILL_RADIUS } from './game/sawmill';
+import { QUARRY_RADIUS } from './game/quarry';
 
 type Tool = Kind | 'erase' | 'move';
 
@@ -43,6 +48,16 @@ interface BuildOptions {
   lampLayer: LampLayer;
   millLayer: MillLayer;
   pastureLayer: PastureLayer;
+  sawmillLayer: SawmillLayer;
+  quarryLayer: QuarryLayer;
+  /** Les zones des carrières déjà posées, et celle de la carrière qu'on place. */
+  quarryRings: RangeCircle[];
+  quarryPreview: RangeCircle;
+  /** Les forêts des scieries déjà posées, et celle de la scierie qu'on place. */
+  forestRings: RangeCircle[];
+  forestPreview: RangeCircle;
+  /** Zone remuée par la prochaine pelletée. */
+  reliefPreview: RangeCircle;
   range: RangeCircle;
   /** Les terrains où l\'on construit : le sien, et celui du partenaire. */
   territory: RangeCircle;
@@ -76,18 +91,24 @@ const HINTS: Record<Tool, string> = {
   storage: `Clique pour poser l’entrepôt (${STORAGE_COST} bois). R pour le tourner. Il s’aligne sur les routes (Maj : poser librement).`,
   townhall: 'Clique pour poser ton hôtel de ville : il délimite le terrain de ton village. R pour le tourner. Il s’aligne sur les routes (Maj : poser librement).',
   house: `Clique pour bâtir une maison (${HOUSE_COST} bois, 2 adultes). R pour la tourner. Elle s’aligne sur les routes (Maj : poser librement).`,
+  sawmill: `Clique pour bâtir une scierie (${SAWMILL_COST} bois) : elle délimite une forêt de ${SAWMILL_RADIUS} m de rayon où tes bûcherons (un par scierie) abattent les arbres, replantés en moins d’une minute. Dans ton village uniquement. R pour la tourner (Maj : poser librement).`,
+  quarry: `Clique pour bâtir une carrière (${QUARRY_COST} bois) : elle délimite une zone de ${QUARRY_RADIUS} m de rayon où tes mineurs (un par carrière) tirent la pierre des rochers. Dans ton village uniquement. R pour la tourner (Maj : poser librement).`,
   pasture: `Clique pour tracer un pré (${PASTURE_COST} bois) : les moutons des environs viennent s’y mettre à l’abri des loups, et leur laine se tond d’un clic. R pour le tourner (Maj : poser librement).`,
   mill: `Clique pour bâtir un moulin (${MILL_COST} bois). Un meunier y moud 2 blé en 1 farine. R pour le tourner. Il s’aligne sur les routes (Maj : poser librement).`,
   lamp: `Clique pour planter un lampadaire en bois (${LAMP_COST} bois). Il éclaire les allées la nuit : pose-les le long des routes.`,
+  raise: 'Clique pour monter le sol (colline, talus). Clique plusieurs fois au même endroit pour monter plus haut. Dans ton village uniquement.',
+  lower: 'Clique pour creuser le sol (fossé, cuvette). Clique plusieurs fois au même endroit pour creuser plus bas. Dans ton village uniquement.',
+  level: 'Clique pour aplanir le sol à la hauteur du point visé. Dans ton village uniquement.',
   field: 'Clique pour labourer un champ (R pour le tourner, Maj pour ignorer les routes). Puis ferme ce menu et clique dessus pour semer.',
-  erase: 'Clique sur une route, une clôture, un lampadaire, un champ en friche ou un entrepôt vide pour le supprimer.',
+  erase: 'Clique sur une route, une clôture, un lampadaire, un coup de pelle (le plus récent sous le clic), un champ en friche ou un entrepôt vide pour le supprimer.',
   move: 'Clique sur un bâtiment, un champ ou une clôture pour le prendre.',
 };
 
 export function createBuildMode(options: BuildOptions): BuildMode {
   const { scene, camera, canvas, terrain, rivers, roadLayer, fenceLayer, storageLayer, range } = options;
-  const { houseLayer, lampLayer, millLayer, pastureLayer } = options;
-  const { townHallLayer, fieldLayer, territory, allyTerritory, builder } = options;
+  const { houseLayer, lampLayer, millLayer, pastureLayer, sawmillLayer, quarryLayer, quarryRings, quarryPreview, forestRings, forestPreview } = options;
+  const { townHallLayer, fieldLayer, territory, allyTerritory, builder, reliefPreview } = options;
+  const digging = () => tool === 'raise' || tool === 'lower' || tool === 'level';
   const hall = () => townHallOf(constructions(), builder().me);
   const halls = () => alliedHalls(constructions(), builder());
   /** Ce qu'on a le droit d'effacer : le sien et celui du partenaire. */
@@ -100,7 +121,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   const hint = document.querySelector<HTMLElement>('#build-hint')!;
   const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button[data-tool]')];
   const woodLabel = document.querySelector<HTMLElement>('#build-wood')!;
-  const prices: Partial<Record<Tool, number>> = { fence: 1, storage: STORAGE_COST, house: HOUSE_COST, lamp: LAMP_COST, mill: MILL_COST, pasture: PASTURE_COST };
+  const prices: Partial<Record<Tool, number>> = { fence: 1, storage: STORAGE_COST, house: HOUSE_COST, lamp: LAMP_COST, mill: MILL_COST, pasture: PASTURE_COST, sawmill: SAWMILL_COST, quarry: QUARRY_COST };
   let tool: Tool = 'road';
   let stroke: RoadPoint[] | null = null;
   /** La construction en cours de déplacement, et ses rotations. */
@@ -119,6 +140,11 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     lampLayer.preview(null);
     millLayer.preview(null);
     pastureLayer.preview(null);
+    sawmillLayer.preview(null);
+    quarryLayer.preview(null);
+    quarryPreview.show(null);
+    forestPreview.show(null);
+    reliefPreview.show(null);
   };
   const select = (next: Tool) => {
     tool = next;
@@ -142,7 +168,12 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.target instanceof HTMLInputElement) return;
     if (event.code === 'KeyB') toggle(menu.hidden === true);
+    else if (event.code === 'KeyC' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'sawmill')?.click();
+    else if (event.code === 'KeyK' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'quarry')?.click();
     else if (event.code === 'KeyP' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'pasture')?.click();
+    else if (event.code === 'KeyU' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'raise')?.click();
+    else if (event.code === 'KeyJ' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'lower')?.click();
+    else if (event.code === 'KeyL' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'level')?.click();
     else if (event.code === 'Escape') toggle(false);
     // Les touches 1, 2, 3… choisissent l'outil.
     else if (!menu.hidden && /^(Digit|Numpad)[0-9]$/.test(event.code)) buttons[(Number(event.code.slice(-1)) + 9) % 10]?.click();
@@ -150,17 +181,17 @@ export function createBuildMode(options: BuildOptions): BuildMode {
 
   let quarter = 0;
   /** Vrai si l'outil choisi pose un rectangle : bâtiment ou champ. */
-  const placing = () => tool === 'storage' || tool === 'townhall' || tool === 'field' || tool === 'house' || tool === 'mill' || tool === 'pasture';
+  const placing = () => tool === 'storage' || tool === 'townhall' || tool === 'field' || tool === 'house' || tool === 'mill' || tool === 'pasture' || tool === 'sawmill' || tool === 'quarry';
   const layerOf = (kind: Kind) =>
-    kind === 'fence' ? fenceLayer : kind === 'house' ? houseLayer : kind === 'mill' ? millLayer : kind === 'pasture' ? pastureLayer : kind === 'townhall' ? townHallLayer : kind === 'field' ? fieldLayer : storageLayer;
+    kind === 'fence' ? fenceLayer : kind === 'house' ? houseLayer : kind === 'mill' ? millLayer : kind === 'pasture' ? pastureLayer : kind === 'sawmill' ? sawmillLayer : kind === 'quarry' ? quarryLayer : kind === 'townhall' ? townHallLayer : kind === 'field' ? fieldLayer : storageLayer;
   let hovered: RoadPoint | null = null;
   /** Montre où irait le bâtiment choisi, et dit ce qui gêne. */
   const aim = (point: RoadPoint, free = false) => {
-    const kind = tool === 'townhall' || tool === 'field' || tool === 'house' || tool === 'mill' || tool === 'pasture' ? tool : 'storage';
+    const kind = tool === 'townhall' || tool === 'field' || tool === 'house' || tool === 'mill' || tool === 'pasture' || tool === 'sawmill' || tool === 'quarry' ? tool : 'storage';
     // Près d'une route, le bâtiment s'aligne dessus, façade vers elle (Maj pour l'éviter).
     const points = (free ? null : snapToRoad(point, kind, roads(), quarter)) ?? storagePoints(point, quarter);
     const area = footprint(points, kind);
-    const cost = kind === 'storage' ? STORAGE_COST : kind === 'house' ? HOUSE_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : 0;
+    const cost = kind === 'storage' ? STORAGE_COST : kind === 'house' ? HOUSE_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : kind === 'sawmill' ? SAWMILL_COST : kind === 'quarry' ? QUARRY_COST : 0;
     const missing = options.wood() < cost;
     const problem = territoryProblem(kind, corners(area), constructions(), builder()) ??
       (!inRange(player(), points[0])
@@ -168,6 +199,9 @@ export function createBuildMode(options: BuildOptions): BuildMode {
         : storageObstacle(points, options.trees(), rivers, roads(), fences(), buildings(), kind) ??
           (kind !== 'field' && kind !== 'pasture' && distanceToFootprint(area, player().x, player().z) < 0.5 ? 'tu es sur l’emplacement' : null));
     layerOf(kind).preview(points, missing || problem !== null);
+    // La forêt que la scierie délimiterait.
+    forestPreview.show(kind === 'sawmill' ? { x: points[0][0], z: points[0][1] } : null);
+    quarryPreview.show(kind === 'quarry' ? { x: points[0][0], z: points[0][1] } : null);
     hint.textContent = problem
       ? `Impossible ici : ${problem}.`
       : missing
@@ -189,6 +223,16 @@ export function createBuildMode(options: BuildOptions): BuildMode {
         ? `Pas assez de bois : il en faut ${LAMP_COST}, tu en as ${options.wood()}.`
         : HINTS.lamp;
     return { points, problem: problem ?? (missing ? 'pas assez de bois' : null) } as const;
+  };
+  /** Montre la zone que la pelle remuerait, et dit ce qui gêne. */
+  const aimDig = (point: RoadPoint) => {
+    const points = reliefPoints(point);
+    const problem =
+      territoryProblem(tool as Kind, [points[0]], constructions(), builder()) ??
+      (!inRange(player(), points[0]) ? 'trop loin du personnage' : reliefObstacle(points[0], rivers));
+    reliefPreview.show({ x: points[0][0], z: points[0][1] });
+    hint.textContent = problem ? `Impossible ici : ${problem}.` : HINTS[tool];
+    return { points, problem } as const;
   };
   window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyR' || menu.hidden || !placing()) return;
@@ -294,6 +338,11 @@ export function createBuildMode(options: BuildOptions): BuildMode {
       build('lamp', points);
       return;
     }
+    if (digging()) {
+      const { points, problem } = aimDig(point);
+      if (!problem) build(tool as Kind, points);
+      return;
+    }
     if (placing()) {
       const { kind, points, problem } = aim(point, event.shiftKey);
       if (problem) return;
@@ -319,18 +368,26 @@ export function createBuildMode(options: BuildOptions): BuildMode {
       if (townHall && distanceToFootprint(footprint(townHall.points, 'townhall'), clicked[0], clicked[1]) < 0.6) {
         const [hx, hz] = townHall.points[0];
         const inside = constructions().some(
-          (c) => c.kind !== 'townhall' && c.points.some(([x, z]) => Math.hypot(x - hx, z - hz) <= TERRITORY_RADIUS),
+          (c) => c.kind !== 'townhall' && !isRelief(c.kind) && c.points.some(([x, z]) => Math.hypot(x - hx, z - hz) <= TERRITORY_RADIUS),
         );
         if (inside) hint.textContent = 'Cet hôtel de ville est utile : efface d’abord ce qui est sur son terrain.';
         else erase(townHall.id);
         return;
       }
       const building = own.find(
-        (c) => (c.kind === 'storage' || c.kind === 'house' || c.kind === 'mill') && distanceToFootprint(footprint(c.points, c.kind), clicked[0], clicked[1]) < 0.6,
+        (c) => (c.kind === 'storage' || c.kind === 'house' || c.kind === 'mill' || c.kind === 'sawmill' || c.kind === 'quarry') && distanceToFootprint(footprint(c.points, c.kind), clicked[0], clicked[1]) < 0.6,
       );
       if (building) {
         if (totalOf(building.stock ?? {}) > 0) hint.textContent = 'Cet entrepôt n’est pas vide : il ne peut pas être démoli.';
         else erase(building.id);
+        return;
+      }
+      // Le coup de pelle le plus récent dont la zone contient le clic.
+      const dug = own
+        .filter((c) => isRelief(c.kind) && Math.hypot(c.points[0][0] - clicked[0], c.points[0][1] - clicked[1]) <= RELIEF_RADIUS / 2)
+        .sort((a, b) => b.id - a.id)[0];
+      if (dug && !(roadAt(own.filter((c) => c.kind === 'road' || c.kind === 'fence'), clicked[0], clicked[1], 0.3))) {
+        erase(dug.id);
         return;
       }
       const lamp = own.find((c) => c.kind === 'lamp' && Math.hypot(c.points[0][0] - clicked[0], c.points[0][1] - clicked[1]) < 0.7);
@@ -365,6 +422,11 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     if (!menu.hidden && tool === 'move') {
       hovered = groundAt(event);
       if (moving && hovered) aimMove(moving, hovered, event.shiftKey);
+      return;
+    }
+    if (!menu.hidden && digging()) {
+      hovered = groundAt(event);
+      if (hovered) aimDig(hovered);
       return;
     }
     if (!menu.hidden && tool === 'lamp') {
@@ -405,6 +467,10 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     update: () => {
       range.show(menu.hidden ? null : player());
       const centers = menu.hidden ? [] : halls().map((h) => ({ x: h.points[0][0], z: h.points[0][1] }));
+      const forests = menu.hidden ? [] : constructions().filter((c) => c.kind === 'sawmill' && isAlly(builder(), c.owner));
+      const pits = menu.hidden ? [] : constructions().filter((c) => c.kind === 'quarry' && isAlly(builder(), c.owner));
+      quarryRings.forEach((ring, i) => ring.show(pits[i] ? { x: pits[i].points[0][0], z: pits[i].points[0][1] } : null));
+      forestRings.forEach((ring, i) => ring.show(forests[i] ? { x: forests[i].points[0][0], z: forests[i].points[0][1] } : null));
       territory.show(centers[0] ?? null);
       allyTerritory.show(centers[1] ?? null);
       if (menu.hidden) return;

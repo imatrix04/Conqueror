@@ -3,7 +3,9 @@
 import type { Construction } from './game/constructions';
 import { CROPS, stageOf, type Crop, type Food } from './game/farming';
 import { residentPose, type ResidentPose } from './game/house';
-import { isKept, stepWorker, WORKER_SPEED, type Job, type Task, type Worker, type WorkerWorld } from './game/jobs';
+import { inForest } from './game/sawmill';
+import { inQuarry } from './game/quarry';
+import { isKept, isQuarrying, isSawing, stepWorker, WORKER_SPEED, type Job, type Task, type Worker, type WorkerWorld } from './game/jobs';
 import { roomFor, type Item } from './game/stock';
 import { movePlayer, PLAYER_RADIUS, PLAYER_SPEED } from './game/movement';
 import { findPath, type Obstacles } from './game/path';
@@ -11,7 +13,8 @@ import { riverDistance, RIVER_HALF_WIDTH } from './game/rivers';
 import type { River } from './game/rivers';
 import { roadAt, ROAD_HALF_WIDTH, type RoadPoint } from './game/roads';
 import { distanceToFootprint, footprint, footprintPoint, isSolid } from './game/storage';
-import { alliedHalls, isAlly, TERRITORY_RADIUS, type Builder } from './game/territory';
+import { isAlly, type Builder } from './game/territory';
+import { rockRadius, type Rock } from './game/rocks';
 import { TREE_RADIUS, type Tree } from './game/trees';
 
 export interface Villager extends ResidentPose {
@@ -35,10 +38,17 @@ interface VillageOptions {
   builder(): Builder;
   constructions(): readonly Construction[];
   trees: readonly Tree[];
+  /** Les rochers à miner, et la pierre qu'il reste dans chacun. */
+  rocks?: readonly Rock[];
+  rockLeft?(index: number): number;
+  /** Autres obstacles qui barrent le passage (rochers). */
+  blockers?(): readonly Tree[];
   standing(index: number): boolean;
   rivers: readonly River[];
   food(): Food;
   /** Un bûcheron abat un arbre et emporte ses bûches. */
+  /** Un mineur tire une charge de pierre d'un rocher. */
+  mine?(house: number, resident: number, rock: number): void;
   fell(house: number, resident: number, tree: number): void;
   deliver(house: number, resident: number, storage: number): void;
   sow(house: number, resident: number, field: number, crop: Crop): void;
@@ -74,8 +84,6 @@ export function createVillage(options: VillageOptions): Village {
     const area = footprint(c.points, c.kind);
     return footprintPoint(area, across, area.hd + out);
   };
-  const inVillage = ([x, z]: RoadPoint) =>
-    alliedHalls(constructions(), builder()).some((h) => Math.hypot(x - h.points[0][0], z - h.points[0][1]) <= TERRITORY_RADIUS);
   /** Vrai si un autre ouvrier vise déjà cet endroit. */
   const claimed = (at: RoadPoint) =>
     [...workers.values()].some(
@@ -89,8 +97,41 @@ export function createVillage(options: VillageOptions): Village {
       return d(position(a)) - d(position(b));
     })[0] as T | undefined;
 
+  /** Le mineur va au pied du rocher le plus proche et en tire de la pierre, rangée aussitôt à l'entrepôt. */
+  const minerTask = (worker: Worker, house: Construction, resident: number): Task | null => {
+    const { rocks = [], rockLeft = () => 0 } = options;
+    if (withRoom('stone').length === 0) return null;
+    // Les mineurs ne travaillent que dans la zone d'une carrière en activité.
+    const quarries = constructions().filter(
+      (c) => c.kind === 'quarry' && isAlly(builder(), c.owner) && isQuarrying(c.id, constructions(), (o) => isAlly(builder(), o)),
+    );
+    if (quarries.length === 0) return null;
+    const free = rocks
+      .map((_, index) => index)
+      .filter((i) => rockLeft(i) > 0 && inQuarry(quarries, rocks[i].x, rocks[i].z) && !claimed([rocks[i].x, rocks[i].z]));
+    const index = nearest(free, worker, (i) => [rocks[i].x, rocks[i].z]);
+    if (index === undefined) return null;
+    const rock = rocks[index];
+    const [dx, dz] = [worker.x - rock.x, worker.z - rock.z];
+    const reach = (PLAYER_RADIUS + rockRadius(rock) + 0.2) / (Math.hypot(dx, dz) || 1);
+    return {
+      at: [rock.x + dx * reach, rock.z + dz * reach],
+      seconds: 5,
+      stillValid: () => rockLeft(index) > 0,
+      complete: () => {
+        options.mine?.(house.id, resident, index);
+        return null;
+      },
+    };
+  };
+
   const lumberjackTask = (worker: Worker, house: Construction, resident: number): Task | null => {
     if (withRoom().length === 0) return null;
+    // Les bûcherons n'abattent que dans la forêt d'une scierie en activité.
+    const forests = constructions().filter(
+      (c) => c.kind === 'sawmill' && isAlly(builder(), c.owner) && isSawing(c.id, constructions(), (o) => isAlly(builder(), o)),
+    );
+    if (forests.length === 0) return null;
     // On s'arrête au pied du tronc, du côté d'où l'on vient.
     const footOf = (index: number): RoadPoint => {
       const tree = trees[index];
@@ -100,7 +141,7 @@ export function createVillage(options: VillageOptions): Village {
     };
     const free = trees
       .map((_, index) => index)
-      .filter((i) => standing(i) && inVillage([trees[i].x, trees[i].z]) && !claimed([trees[i].x, trees[i].z]));
+      .filter((i) => standing(i) && inForest(forests, trees[i].x, trees[i].z) && !claimed([trees[i].x, trees[i].z]));
     const index = nearest(free, worker, (i) => [trees[i].x, trees[i].z]);
     if (index === undefined) return null;
     return {
@@ -160,7 +201,7 @@ export function createVillage(options: VillageOptions): Village {
     const all = constructions();
     const buildings = all.filter(isSolid).map((c) => footprint(c.points, c.kind));
     const fences = all.filter((c) => c.kind === 'fence');
-    const near = trees.filter((_, i) => standing(i));
+    const near = [...trees.filter((_, i) => standing(i)), ...(options.blockers?.() ?? [])];
     return {
       blocked: (x, z) =>
         near.some((t) => Math.hypot(t.x - x, t.z - z) < TREE_RADIUS * t.scale + PLAYER_RADIUS + 0.1) ||
@@ -185,7 +226,7 @@ export function createVillage(options: VillageOptions): Village {
     const blocking = constructions();
     const world = {
       rivers: [...rivers],
-      trees: trees.filter((_, i) => standing(i)),
+      trees: [...trees.filter((_, i) => standing(i)), ...(options.blockers?.() ?? [])],
       fences: blocking.filter((c) => c.kind === 'fence'),
       storages: blocking.filter(isSolid),
     };
@@ -304,7 +345,9 @@ export function createVillage(options: VillageOptions): Village {
                   ? farmerTask(w, house, resident)
                   : job === 'miller'
                     ? postTask(w, house, resident, 'miller', 'mill')
-                    : postTask(w, house, resident, 'storekeeper', 'storage'),
+                    : job === 'miner'
+                      ? minerTask(w, house, resident)
+                      : postTask(w, house, resident, 'storekeeper', 'storage'),
           };
           const next = stepWorker(worker, world, dt);
           const moved = Math.hypot(next.x - worker.x, next.z - worker.z);

@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect, serverUrl, type Connection } from './client';
+import { createWorld } from '../game/world';
 import { PROTOCOL, type ServerMessage } from './protocol';
 
 const { startServer, PROTOCOL: SERVER_PROTOCOL } = createRequire(import.meta.url)('../../electron/server.cjs');
@@ -200,6 +201,64 @@ describe('serveur de partie', () => {
     expect(grains[0].wheat).toBeLessThanOrEqual(2);
   });
 
+  it('range la pierre minée dans un entrepôt, dans la limite du rocher', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const ota = await join('Ota');
+    const send = ota.connection.send;
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    send({ type: 'mine', rock: 3, x: 1, z: 0 }); // pas d'entrepôt : refusé
+    for (const tree of [0, 1]) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    send({ type: 'build', kind: 'storage', points: [[6, 0], [6, -1]] });
+    send({ type: 'mine', rock: 3, x: 1, z: 0 });
+    send({ type: 'mine', rock: 3, x: 90, z: 0 }); // trop loin : refusé
+    await until(() => ota.received.some((m) => m.type === 'mined'));
+    const events = () => ota.received.filter((m) => m.type === 'mined');
+    expect(events()).toHaveLength(1);
+    expect(events()[0]).toMatchObject({ rock: 3, amount: 2, stocks: [[2, expect.objectContaining({ stone: 2 })]] });
+    const late = await join('Pam');
+    expect(late.connection.welcome.mined).toEqual([[3, 2]]);
+  });
+
+  it('fait miner un habitant mineur, pas les autres', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0, arrivalSeconds: 0.05 });
+    const ivo = await join('Ivo');
+    const send = ivo.connection.send;
+    let tree = 0;
+    const gather = (trees: number) => {
+      for (let i = 0; i < trees; i++, tree++) {
+        send({ type: 'fell', tree, x: 1, z: 0 });
+        send({ type: 'take', tree, x: 1, z: 0 });
+      }
+    };
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    gather(3);
+    send({ type: 'build', kind: 'storage', points: [[6, 0], [6, -1]] });
+    send({ type: 'store', id: 2 });
+    gather(3);
+    send({ type: 'build', kind: 'house', points: [[-6, 0], [-6, -1]] });
+    await until(() => ivo.received.some((m) => m.type === 'arrival'));
+    send({ type: 'store', id: 2 }); // le bois porté rejoint l'entrepôt : de la place pour en porter 9 de plus
+    gather(3);
+    send({ type: 'build', kind: 'quarry', points: [[0, 8], [0, 7]] });
+    await until(() => ivo.received.some((m) => m.type === 'built' && m.construction?.kind === 'quarry'));
+    const mines = () => ivo.received.filter((m) => m.type === 'mined');
+    send({ type: 'work', id: 3, resident: 0, action: 'mine', target: 5, x: 3, z: 3 }); // sans métier : refusé
+    send({ type: 'quota', job: 'miner', count: 1 });
+    await until(() => ivo.received.some((m) => m.type === 'workforce' && m.houses.some((h) => h.jobs.includes('miner'))));
+    const resident = ivo.received.flatMap((m) => (m.type === 'workforce' ? m.houses.map((h) => h.jobs.indexOf('miner')) : [])).find((i) => i >= 0)!;
+    send({ type: 'work', id: 3, resident, action: 'mine', target: 5, x: 90, z: 0 }); // hors de la zone de la carrière : refusé
+    send({ type: 'work', id: 3, resident, action: 'mine', target: 5, x: 3, z: 3 });
+    await until(() => mines().length === 1);
+    expect(mines()[0]).toMatchObject({ rock: 5, amount: 2, player: 0, stocks: [[2, expect.objectContaining({ stone: 2 })]] });
+  });
+
   it('déplace un bâtiment de son village, pas celui d’un autre', async () => {
     await server.close();
     server = await startServer({ seed: 42, root: '.', port: 0 });
@@ -256,11 +315,21 @@ describe('serveur de partie', () => {
 
   it('donne un métier aux habitants et limite la place des entrepôts', async () => {
     await server.close();
-    server = await startServer({ seed: 42, root: '.', port: 0, arrivalSeconds: 0.05 });
+    // Dans la forêt d'une scierie, les arbres sont replantés vite ; ailleurs, très lentement.
+    server = await startServer({ seed: 42, root: '.', port: 0, arrivalSeconds: 0.05, regrowSeconds: 600, forestSeconds: 0.3 });
     const lea = await join('Lea');
     const send = lea.connection.send;
     const built = () => lea.received.flatMap((m) => (m.type === 'built' ? [m.construction] : []));
-    const stocks = () => lea.received.flatMap((m) => (m.type === 'stored' ? [m.stock.wood] : []));
+    // Seuls les dépôts des habitants (joueur 0) comptent ici.
+    const stocks = () => lea.received.flatMap((m) => (m.type === 'stored' && m.player === 0 ? [m.stock.wood] : []));
+    const trees = createWorld(42).trees.map((tree, index) => ({ index, x: tree.x, z: tree.z }));
+    // La scierie va là où la forêt est la plus dense, à portée de l'hôtel de ville.
+    const around = (cx: number, cz: number) => trees.filter((tree) => tree.index >= 20 && Math.hypot(tree.x - cx, tree.z - cz) < 15);
+    const spots = Array.from({ length: 11 }, (_, i) => i - 5).flatMap((i) => Array.from({ length: 11 }, (_, j) => [i * 4, j * 4 - 20] as const));
+    const [sx, sz] = spots.filter(([cx, cz]) => Math.hypot(cx, cz) < 25).sort((a, b) => around(...b).length - around(...a).length)[0];
+    const forest = around(sx, sz).slice(0, 20);
+    const outside = trees.find((tree) => tree.index >= 20 && Math.hypot(tree.x - sx, tree.z - sz) > 25)!;
+    expect(forest).toHaveLength(20);
     send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
     send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
     // 6 bois pour l'entrepôt, 8 pour la maison.
@@ -272,6 +341,20 @@ describe('serveur de partie', () => {
     send({ type: 'build', kind: 'house', points: [[-6, 0], [-6, -1]] });
     await until(() => built().length === 3);
     const [, storage, house] = built();
+    // 10 bois pour la scierie : on en range une partie dans l'entrepôt, le reste est porté.
+    for (const tree of [5, 6]) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    send({ type: 'store', id: storage.id });
+    for (const tree of [7, 8, 9]) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    // On construit à portée : le joueur va sur place.
+    send({ type: 'state', x: sx, z: sz, heading: 0, walking: false });
+    send({ type: 'build', kind: 'sawmill', points: [[sx, sz], [sx, sz - 1]] });
+    await until(() => built().length === 4);
     // La maison est vide à sa construction ; les habitants arrivent ensuite, deux au plus.
     expect(house.jobs).toEqual([]);
     const arrivals = () => lea.received.filter((m) => m.type === 'arrival');
@@ -279,27 +362,32 @@ describe('serveur de partie', () => {
     expect(arrivals().at(-1)).toMatchObject({ id: house.id, jobs: ['idle', 'idle'] });
 
     // Toute la place au bois (50), puis bûcheron : il remplit l'entrepôt jusqu'à 50.
-    for (const item of ['wheat', 'potato', 'flour', 'wool'] as const) send({ type: 'limit', id: storage.id, item, value: 0 });
+    for (const item of ['wheat', 'potato', 'flour', 'wool', 'stone'] as const) send({ type: 'limit', id: storage.id, item, value: 0 });
     send({ type: 'limit', id: storage.id, item: 'wood', value: 50 });
     // Sans métier, un habitant ne fait rien.
     const jobs = () => lea.received.flatMap((m) => (m.type === 'workforce' ? m.houses.filter((h) => h.id === house.id).map((h) => h.jobs) : [])).at(-1) ?? [];
-    const cut = (tree: number) => {
+    const cut = (tree: { index: number; x: number; z: number }) => {
       const resident = Math.max(0, jobs().indexOf('lumberjack'));
-      send({ type: 'work', id: house.id, resident, action: 'fell', target: tree });
+      send({ type: 'work', id: house.id, resident, action: 'fell', target: tree.index, x: tree.x, z: tree.z });
       send({ type: 'work', id: house.id, resident, action: 'deliver', target: storage.id });
     };
-    cut(100);
+    cut(forest[0]);
     send({ type: 'quota', job: 'lumberjack', count: 1 });
     await until(() => jobs().includes('lumberjack'));
     expect(jobs().filter((job) => job !== 'idle')).toHaveLength(1);
-    for (let tree = 101; tree <= 118; tree++) cut(tree);
+    // Hors de la forêt de la scierie, il n'abat rien.
+    cut(outside);
+    for (let tree = 1; tree <= 18; tree++) cut(forest[tree]);
     await until(() => stocks().length === 18);
     expect(stocks().at(-1)).toBe(50);
+    expect(lea.received.some((m) => m.type === 'felled' && m.tree === outside.index)).toBe(false);
+    // Les arbres de la forêt sont replantés presque aussitôt.
+    await until(() => lea.received.some((m) => m.type === 'regrown' && m.tree === forest[1].index));
 
     send({ type: 'quota', job: 'storekeeper', count: 1 });
     await until(() => jobs().includes('storekeeper') && jobs().includes('lumberjack'));
     send({ type: 'limit', id: storage.id, item: 'wood', value: 100 });
-    cut(119);
+    cut(forest[19]);
     await until(() => stocks().at(-1) === 53);
   });
 

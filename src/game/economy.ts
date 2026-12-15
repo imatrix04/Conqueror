@@ -27,6 +27,10 @@ export const STORAGE_COST = 6;
 export const MILL_COST = 12;
 /** Prix d'un lampadaire. */
 export const LAMP_COST = 1;
+/** Prix d'une scierie. */
+export const SAWMILL_COST = 10;
+/** Prix d'une carrière. */
+export const QUARRY_COST = 12;
 /** Prix d'un pré. */
 export const PASTURE_COST = 5;
 /** Prix d'une maison. */
@@ -38,6 +42,8 @@ export function buildCost(kind: Kind, path: readonly RoadPoint[]): number {
   if (kind === 'house') return HOUSE_COST;
   if (kind === 'lamp') return LAMP_COST;
   if (kind === 'pasture') return PASTURE_COST;
+  if (kind === 'sawmill') return SAWMILL_COST;
+  if (kind === 'quarry') return QUARRY_COST;
   if (kind === 'mill') return MILL_COST;
   return kind === 'storage' ? STORAGE_COST : 0;
 }

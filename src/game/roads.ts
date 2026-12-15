@@ -1,6 +1,7 @@
 // Routes en terre : leur tracé, et la façon dont elles préparent le terrain.
 import { MAP_SIZE } from './core';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
+import { applyRelief, type Stamp } from './relief';
 import type { Terrain } from './terrain';
 
 export const ROAD_HALF_WIDTH = 1.3;
@@ -102,10 +103,12 @@ const naturalHeights = new WeakMap<Terrain, number[]>();
  * Remet le terrain dans son état naturel puis l'aplanit sous chaque route.
  * Tous les joueurs obtiennent le même relief à partir des mêmes routes.
  */
-export function applyRoads(terrain: Terrain, roads: readonly Road[], rivers: readonly River[]): void {
+export function applyRoads(terrain: Terrain, roads: readonly Road[], rivers: readonly River[], stamps: readonly Stamp[] = []): void {
   let natural = naturalHeights.get(terrain);
   if (!natural) naturalHeights.set(terrain, (natural = terrain.movable.map((p) => p[1])));
   terrain.movable.forEach((point, i) => (point[1] = natural[i]));
+  // Le terrassement d'abord : routes et bâtiments s'aplanissent par-dessus.
+  applyRelief(terrain, stamps, rivers, natural);
 
   const ordered = [...roads].sort((a, b) => a.id - b.id);
   // Profil en long de chaque route : les hauteurs du terrain, très adoucies.
