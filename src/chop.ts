@@ -102,7 +102,7 @@ export function createActions(options: ActionOptions): Actions {
 
     for (const { id, points } of storages()) {
       const area = footprint(points);
-      consider('storage', id, area.x, area.z, 2.1, 3, distanceToFootprint(area, from.x, from.z) <= STORE_REACH);
+      consider('storage', id, area.x, area.z, 2.1, 4, distanceToFootprint(area, from.x, from.z) <= STORE_REACH);
     }
     for (const { id, points } of houses()) {
       const area = footprint(points, 'house');

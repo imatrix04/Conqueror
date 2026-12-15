@@ -10,7 +10,7 @@ import { createCharacter, type Character } from './character';
 const VESTS = ['#5f7048', '#9c3f35', '#3d5f8c', '#c08a2e', '#6e4a82', '#2f7d77', '#b0567a', '#4a4a55'];
 export const vestColor = (id: number) => VESTS[(id - 1) % VESTS.length];
 
-export function createNameTag(scene: Scene, name: string): { place(position: Vector3): void; dispose(): void } {
+export function createNameTag(scene: Scene, name: string): { place(position: Vector3): void; hide(): void; dispose(): void } {
   const label = document.createElement('div');
   label.className = 'name-tag';
   label.textContent = name;
@@ -29,6 +29,7 @@ export function createNameTag(scene: Scene, name: string): { place(position: Vec
       label.style.display = point.z > 0 && point.z < 1 ? '' : 'none';
       label.style.transform = `translate(${point.x * scale}px, ${point.y * scale}px) translate(-50%, -100%)`;
     },
+    hide: () => (label.style.display = 'none'),
     dispose: () => label.remove(),
   };
 }

@@ -14,6 +14,9 @@ import { facet, flatMaterial } from './lowpoly';
 /** Au-delà, le tas ne grossit plus à l'écran. */
 const SHOWN_LOGS = 36;
 
+/** Étirement en hauteur, à la taille des habitants. */
+const HEIGHT = 1.35;
+
 export interface StorageView {
   id: number;
   points: RoadPoint[];
@@ -51,6 +54,7 @@ export function createStorageLayer(scene: Scene, terrain: Terrain, shadows: Shad
     root.position.set(x, terrain.heightAt(x, z), z);
     // La façade regarde vers le second point.
     root.rotation.y = Math.atan2(fx - x, fz - z);
+    root.scaling.y = HEIGHT;
     const attach = (mesh: Mesh, material: StandardMaterial, px: number, py: number, pz: number) => {
       facet(mesh, ghost ?? material);
       mesh.parent = root;

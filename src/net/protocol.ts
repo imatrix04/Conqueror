@@ -4,10 +4,11 @@ import type { Construction, Kind } from '../game/constructions';
 import type { RoadPoint } from '../game/roads';
 import type { Crop, Food } from '../game/farming';
 import type { Job } from '../game/jobs';
+import type { Needs } from '../game/needs';
 import type { ResidentState } from '../village';
 
 /** Doit rester égal à PROTOCOL dans electron/server.cjs. */
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 export const DEFAULT_PORT = 7777;
 export const MAX_NAME = 16;
 
@@ -57,6 +58,8 @@ export type ServerMessage =
   | { type: 'stored'; id: number; stock: number; player: number; carried: number }
   | { type: 'job'; id: number; resident: number; job: Job }
   | { type: 'residents'; states: ResidentState[] }
+  /** L'heure du repas : l'état des habitants et les réserves restantes. */
+  | { type: 'meal'; houses: { id: number; needs: Needs[]; jobs: Job[] }[]; food: [player: number, food: Food][] }
   | { type: 'sown'; id: number; crop: Crop }
   | { type: 'harvested'; id: number; player: number; crop: Crop; amount: number }
   | { type: 'coop'; pairs: [number, number][] }

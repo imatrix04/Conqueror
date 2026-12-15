@@ -15,17 +15,13 @@ kbd { display: inline-block; min-width: 1.1em; padding: 1px 6px; border: 1px sol
       border-bottom-width: 3px; border-radius: 5px; font: 600 11px system-ui, sans-serif; text-align: center; }
 
 /* ---- Informations en jeu */
-#help, #roster, #wood, #message { position: fixed; z-index: 1; color: var(--ink); background: var(--panel);
+#help, #roster, #message { position: fixed; z-index: 1; color: var(--ink); background: var(--panel);
   border: 2px solid var(--edge); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
 #help { left: 12px; bottom: 12px; padding: 7px 12px; font-size: 13px; }
 #help kbd { margin: 0 3px 0 10px; }
 #help kbd:first-child { margin-left: 0; }
 body:has(#build:not([hidden])) #help { display: none; }
-#wood { left: 12px; top: 12px; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px;
-        font-size: 15px; font-weight: 700; }
 /* Une bûche vue en bout. */
-#wood::before { content: ''; width: 22px; height: 22px; border-radius: 50%; border: 3px solid #7a5232;
-  background: radial-gradient(circle, #a9774a 0 2px, #d9b078 3px 5px, #a9774a 6px, #d9b078 7px); }
 #roster { right: 12px; top: 12px; min-width: 130px; padding: 9px 14px; font-size: 13px; }
 #roster div:not([class])::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px;
   border-radius: 50%; background: var(--leaf); }
@@ -107,9 +103,8 @@ body:has(#build:not([hidden])) #help { display: none; }
 #coop-refuse { background: #9c4a33 !important; }
 
 /* ---- Champs */
-#food, #sow { position: fixed; z-index: 1; color: var(--ink); background: var(--panel); border: 2px solid var(--edge);
+#sow { position: fixed; z-index: 1; color: var(--ink); background: var(--panel); border: 2px solid var(--edge);
   border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
-#food { left: 12px; top: 64px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
 #sow { left: 50%; bottom: 80px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
   padding: 10px 14px; white-space: nowrap; animation: pop 0.18s ease-out; }
 #sow strong { font: 700 17px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
@@ -127,3 +122,32 @@ body:has(#build:not([hidden])) #help { display: none; }
 #house button { padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; background: rgba(255, 255, 255, 0.1);
                 color: #fff; font: 600 12px system-ui, sans-serif; cursor: pointer; }
 #house button.active { background: rgba(255, 217, 138, 0.25); border-color: #ffd98a; }
+
+/* ---- Heure du village */
+#clock { position: fixed; right: 12px; top: 12px; z-index: 1; min-width: 70px; padding: 7px 14px; text-align: center;
+  color: var(--ink); background: var(--panel); border: 2px solid var(--edge); border-radius: 10px;
+  font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* La liste des joueurs passe dessous. */
+#roster { top: 60px; }
+
+/* Ressources du village : une icône et un nombre. */
+#resources { position: fixed; z-index: 1; left: 12px; top: 12px; display: flex; gap: 18px; padding: 8px 16px;
+             border-radius: 12px; color: var(--ink); background: var(--panel); border: 2px solid var(--edge);
+             font: 700 17px system-ui, sans-serif; }
+#resources span { display: flex; align-items: center; gap: 6px; }
+#resources svg { width: 28px; height: 28px; }
+
+/* Panneau d'une famille : une carte par habitant, à la couleur de son anneau. */
+#house { bottom: auto; top: 50%; left: auto; right: 16px; transform: translateY(-50%); width: 270px; }
+#house header { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
+#house section { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.06);
+                 border-left: 5px solid var(--mark); }
+#house section b { display: block; font-size: 15px; }
+#house section small { opacity: 0.75; }
+#house section div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+
+/* Satisfaction et faim. */
+#res-mood.low, #house small.hungry { color: #ff9d8c; }
+#house section progress { display: block; width: 100%; height: 8px; margin: 8px 0 3px; accent-color: #8ac24a; }
+#house section progress.low { accent-color: #e8675a; }
+#house section small { display: block; }

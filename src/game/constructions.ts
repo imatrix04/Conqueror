@@ -1,6 +1,7 @@
 // Ce que les joueurs construisent, et les règles communes à toutes les constructions.
 import { MAP_SIZE } from './core';
 import type { Job } from './jobs';
+import type { Needs } from './needs';
 import type { Crop } from './farming';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from './rivers';
 import { MAX_ROAD_POINTS, resample, roadAt, ROAD_HALF_WIDTH, type Road, type RoadPoint } from './roads';
@@ -18,6 +19,8 @@ export interface Construction extends Road {
   kind: Kind;
   /** Métier de chaque habitant, pour une maison. */
   jobs?: Job[];
+  /** Faim et satisfaction de chaque habitant. */
+  needs?: Needs[];
   /** Numéro du joueur qui l'a construite. */
   owner?: number;
   /** Bois entreposé, pour un entrepôt. */

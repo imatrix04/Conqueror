@@ -19,8 +19,13 @@ export interface Character {
   dispose(): void;
 }
 
-/** Un villageois : chemise de lin, gilet, besace en bandoulière. */
-export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColor = '#5f7048'): Character {
+/** Un villageois (chemise de lin, gilet, besace) ou une villageoise (robe et tablier). */
+export function createCharacter(
+  scene: Scene,
+  shadows: ShadowGenerator,
+  vestColor = '#5f7048',
+  female = false,
+): Character {
   // Un peu de lumière propre : sans elle, les facettes tournées vers le bas sont presque noires.
   const material = (name: string, hex: string) => {
     const result = flatMaterial(scene, name, hex);
@@ -29,7 +34,7 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
   };
   const skin = material('skin', '#e8b48a');
   const lips = material('lips', '#b9705c');
-  const hair = material('hair', '#5a3a22');
+  const hair = material('hair', female ? '#8a5226' : '#5a3a22');
   const eyes = material('eyes', '#2b2430');
   const shirt = material('shirt', '#e6dcc3');
   const vest = material('vest', vestColor);
@@ -81,15 +86,24 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
     collar.rotation.set(0.35, 0, side * -0.45);
   }
 
+  if (female) {
+    // Robe longue évasée et tablier.
+    attach(prism(0.78, 0.42, 0.7, 0.72), vest, root, 0, 0.5, 0);
+    attach(prism(0.07, 0.71, 0.72, 0.72), leather, root, 0, 0.13, 0);
+    attach(box(0.24, 0.6, 0.02), shirt, root, 0, 0.56, 0.2).rotation.x = -0.17;
+  }
+
   // Bandoulière (devant et dos) et besace sur la hanche.
   // De l'épaule droite à la besace, sur la hanche gauche.
-  for (const z of [0.163, -0.158]) {
-    attach(box(0.055, 0.6, 0.02), leather, upper, 0, 0.24, z).rotation.z = 0.68;
+  if (!female) {
+    for (const z of [0.163, -0.158]) {
+      attach(box(0.055, 0.6, 0.02), leather, upper, 0, 0.24, z).rotation.z = 0.68;
+    }
+    attach(box(0.065, 0.02, 0.32), leather, upper, -0.175, 0.49, 0);
+    attach(box(0.12, 0.19, 0.22), leather, upper, 0.265, -0.07, 0);
+    attach(box(0.13, 0.08, 0.23), shoes, upper, 0.268, 0, 0);
+    attach(box(0.02, 0.04, 0.04), brass, upper, 0.34, -0.03, 0);
   }
-  attach(box(0.065, 0.02, 0.32), leather, upper, -0.175, 0.49, 0);
-  attach(box(0.12, 0.19, 0.22), leather, upper, 0.265, -0.07, 0);
-  attach(box(0.13, 0.08, 0.23), shoes, upper, 0.268, 0, 0);
-  attach(box(0.02, 0.04, 0.04), brass, upper, 0.34, -0.03, 0);
 
   // --- Tête ---
   attach(prism(0.1, 0.13, 0.15), skin, upper, 0, 0.56, 0);
@@ -111,6 +125,14 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
     const lock = attach(box(0.095, 0.055, 0.08), hair, head, x, 0.305 - i * 0.008, 0.125);
     lock.rotation.set(0.35, x * 1.5, -0.2);
   });
+
+  if (female) {
+    // Longue chevelure dans le dos, mèches encadrant le visage et chignon.
+    attach(box(0.34, 0.34, 0.11), hair, head, 0, 0.06, -0.15);
+    for (const side of [-1, 1]) attach(box(0.07, 0.3, 0.13), hair, head, side * 0.18, 0.1, -0.03);
+    attach(ball(0.11), hair, head, 0, 0.34, -0.16);
+    attach(box(0.3, 0.04, 0.24), leather, head, 0, 0.36, 0);
+  }
 
   // --- Jambes : cuisse, genou, tibia, chaussure ---
   const legs = [-0.105, 0.105].map((x) => {
@@ -180,7 +202,8 @@ export function createCharacter(scene: Scene, shadows: ShadowGenerator, vestColo
 
       legs.forEach(({ hip, knee }, i) => {
         const way = i === 0 ? 1 : -1;
-        hip.rotation.x = swing * way * 0.6;
+        // Sous la robe, de plus petits pas.
+        hip.rotation.x = swing * way * (female ? 0.3 : 0.6);
         // Le genou plie pendant que la jambe revient vers l'avant.
         knee.rotation.x = Math.max(0, -Math.cos(stride) * way) * 0.95 * blend;
       });

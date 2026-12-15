@@ -5,16 +5,23 @@ import { CROPS, stageOf, type Crop, type Food } from './game/farming';
 import { HOUSE_RESIDENTS, residentPose, type ResidentPose } from './game/house';
 import { isKept, roomIn, stepWorker, WORKER_SPEED, type Job, type Task, type Worker, type WorkerWorld } from './game/jobs';
 import { movePlayer, PLAYER_RADIUS, PLAYER_SPEED } from './game/movement';
+import { findPath, type Obstacles } from './game/path';
+import { riverDistance, RIVER_HALF_WIDTH } from './game/rivers';
 import type { River } from './game/rivers';
-import type { RoadPoint } from './game/roads';
-import { footprint, footprintPoint, isPlot } from './game/storage';
+import { roadAt, ROAD_HALF_WIDTH, type RoadPoint } from './game/roads';
+import { distanceToFootprint, footprint, footprintPoint, isPlot } from './game/storage';
 import { alliedHalls, isAlly, TERRITORY_RADIUS, type Builder } from './game/territory';
 import { TREE_RADIUS, type Tree } from './game/trees';
 
 export interface Villager extends ResidentPose {
   /** En train de travailler sur place : il fait le geste. */
   working: boolean;
+  /** Rentré dormir : on ne le voit plus. */
+  asleep?: boolean;
 }
+
+/** Au-delà, un habitant qui n'a pas pu rejoindre sa porte est considéré rentré. */
+const HOME_TIMEOUT = 45;
 
 export interface ResidentState extends Villager {
   house: number;
@@ -22,6 +29,8 @@ export interface ResidentState extends Villager {
 }
 
 interface VillageOptions {
+  /** Vrai la nuit : les habitants rentrent chez eux. */
+  bedtime(): boolean;
   builder(): Builder;
   constructions(): readonly Construction[];
   trees: readonly Tree[];
@@ -50,6 +59,10 @@ export function createVillage(options: VillageOptions): Village {
   const { builder, constructions, trees, standing, rivers, food } = options;
   const workers = new Map<string, Worker & { job: Job; heading: number; walking: boolean }>();
   const remote = new Map<string, ResidentState & { at: number }>();
+  /** Dernière position montrée de chacun : on en repart pour rentrer ou sortir. */
+  const shown = new Map<string, Villager>();
+  /** Ceux qui vont se coucher, dorment, ou sortent au matin. */
+  const sleepers = new Map<string, Villager & { time: number }>();
   const houses = () => constructions().filter((c) => c.kind === 'house');
   const storages = () => constructions().filter((c) => c.kind === 'storage' && isAlly(builder(), c.owner));
   const withRoom = () =>
@@ -139,8 +152,33 @@ export function createVillage(options: VillageOptions): Village {
     return { at, seconds: 1, stillValid: () => storages().some((s) => s.id === storage.id), complete: () => null };
   };
 
-  /** Marche avec les mêmes obstacles que le joueur, et contourne s'il piétine. */
-  const walk = (from: Worker, [x, z]: RoadPoint, dt: number) => {
+  /** Ce que les habitants contournent : arbres, clôtures et bâtiments. L'eau se traverse à contrecœur. */
+  const obstaclesNow = (): Obstacles => {
+    const all = constructions();
+    const buildings = all.filter((c) => isPlot(c) && c.kind !== 'field').map((c) => footprint(c.points, c.kind));
+    const fences = all.filter((c) => c.kind === 'fence');
+    const near = trees.filter((_, i) => standing(i));
+    return {
+      blocked: (x, z) =>
+        near.some((t) => Math.hypot(t.x - x, t.z - z) < TREE_RADIUS * t.scale + PLAYER_RADIUS + 0.1) ||
+        buildings.some((area) => distanceToFootprint(area, x, z) < PLAYER_RADIUS + 0.1) ||
+        roadAt(fences, x, z, 0.8 - ROAD_HALF_WIDTH) !== undefined,
+      cost: (x, z) => (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH ? 6 : 1),
+    };
+  };
+
+  /** Le chemin suivi par chaque habitant, recalculé de temps en temps. */
+  const routes = new Map<string, { to: RoadPoint; path: RoadPoint[]; at: number }>();
+
+  /** Suit le chemin, avec les mêmes collisions que le joueur. */
+  const walk = (key: string, from: Worker, to: RoadPoint, dt: number) => {
+    let route = routes.get(key);
+    if (!route || Math.hypot(route.to[0] - to[0], route.to[1] - to[1]) > 0.1 || Date.now() - route.at > 4000) {
+      route = { to, path: findPath([from.x, from.z], to, obstaclesNow()), at: Date.now() };
+      routes.set(key, route);
+    }
+    while (route.path.length > 1 && Math.hypot(route.path[0][0] - from.x, route.path[0][1] - from.z) < 0.35) route.path.shift();
+    const [x, z] = route.path[0];
     const blocking = constructions();
     const world = {
       rivers: [...rivers],
@@ -150,13 +188,12 @@ export function createVillage(options: VillageOptions): Village {
     };
     const distance = Math.hypot(x - from.x, z - from.z) || 1;
     const step = Math.min(dt, distance / WORKER_SPEED) * (WORKER_SPEED / PLAYER_SPEED);
-    const direction = { x: (x - from.x) / distance, z: (z - from.z) / distance };
-    const start = { x: from.x, z: from.z, heading: 0 };
-    let next = movePlayer(start, direction, step, world);
-    if (Math.hypot(next.x - from.x, next.z - from.z) < step * PLAYER_SPEED * 0.4) {
-      const [sin, cos] = [Math.sin(1.3), Math.cos(1.3)];
-      next = movePlayer(start, { x: direction.x * cos - direction.z * sin, z: direction.x * sin + direction.z * cos }, step, world);
-    }
+    const next = movePlayer(
+      { x: from.x, z: from.z, heading: 0 },
+      { x: (x - from.x) / distance, z: (z - from.z) / distance },
+      step,
+      world,
+    );
     return { x: next.x, z: next.z };
   };
 
@@ -165,8 +202,81 @@ export function createVillage(options: VillageOptions): Village {
     working: false,
   });
 
+  const poseOf = (id: number, resident: number): Villager => {
+    const key = keyOf(id, resident);
+    const sleeper = sleepers.get(key);
+    if (sleeper) return sleeper;
+    const worker = workers.get(key);
+    if (worker) {
+      const { x, z, heading, walking, activity } = worker;
+      return { x, z, heading, walking, working: activity.phase === 'working' };
+    }
+    const seen = remote.get(key);
+    // Sans nouvelles récentes, l'habitant d'un autre joueur retourne flâner.
+    if (seen && Date.now() - seen.at < 1500) return seen;
+    const house = houses().find((h) => h.id === id);
+    return house ? stroll(house, resident) : { x: 0, z: 0, heading: 0, walking: false, working: false };
+  };
+
+  /** Le seuil de la porte. */
+  const door = (house: Construction) => front(house, 0.55, -0.6);
+
+  /** Un pas vers `to` ; renvoie la nouvelle position et l'orientation. */
+  const stepTo = (key: string, from: Villager & { time: number }, to: RoadPoint, dt: number) => {
+    const next = walk(key, { x: from.x, z: from.z, activity: { phase: 'idle' } }, to, dt);
+    const moved = Math.hypot(next.x - from.x, next.z - from.z);
+    const heading = moved > 0.001 ? Math.atan2(next.x - from.x, next.z - from.z) : from.heading;
+    return { ...from, ...next, heading, walking: moved > 0.001, time: from.time + dt };
+  };
+
+  /**
+   * La nuit et le matin, pour tous les habitants visibles : chaque poste suit la
+   * même horloge, il n'y a donc rien à échanger.
+   */
+  const rest = (dt: number) => {
+    const bedtime = options.bedtime();
+    for (const house of houses()) {
+      for (let resident = 0; resident < HOUSE_RESIDENTS; resident++) {
+        const key = keyOf(house.id, resident);
+        let sleeper = sleepers.get(key);
+        if (bedtime) {
+          // Un chargement en route est livré avant d'aller se coucher.
+          if (workers.get(key)?.activity.phase === 'returning') continue;
+          if (!sleeper) {
+            const last = shown.get(key);
+            const [x, z] = door(house);
+            // Arrivé de nuit dans la partie : tout le monde dort déjà.
+            sleeper = last
+              ? { ...last, working: false, asleep: false, time: 0 }
+              : { x, z, heading: 0, walking: false, working: false, asleep: true, time: 0 };
+            workers.delete(key);
+          }
+          if (!sleeper.asleep) {
+            const to = door(house);
+            sleeper =
+              Math.hypot(to[0] - sleeper.x, to[1] - sleeper.z) < 0.4 || sleeper.time > HOME_TIMEOUT
+                ? { ...sleeper, walking: false, asleep: true }
+                : stepTo(key, sleeper, to, dt);
+          }
+          sleepers.set(key, sleeper);
+        } else if (sleeper) {
+          // Au matin : ceux qui ont un métier repartent de la porte, les autres sortent flâner.
+          if ((house.jobs?.[resident] ?? 'idle') !== 'idle') {
+            sleepers.delete(key);
+            continue;
+          }
+          const goal = residentPose(house.points, house.id, resident, Date.now() / 1000);
+          const out = stepTo(key, { ...sleeper, asleep: false, time: sleeper.asleep ? 0 : sleeper.time }, [goal.x, goal.z], dt);
+          if (Math.hypot(goal.x - out.x, goal.z - out.z) < 0.5 || out.time > HOME_TIMEOUT) sleepers.delete(key);
+          else sleepers.set(key, out);
+        }
+      }
+    }
+  };
+
   return {
     update(dt) {
+      rest(dt);
       const mine = houses().filter((h) => h.owner === builder().me);
       const present = new Set<string>();
       for (const house of mine) {
@@ -174,14 +284,16 @@ export function createVillage(options: VillageOptions): Village {
           const job = house.jobs?.[resident] ?? 'idle';
           if (job === 'idle') continue;
           const key = keyOf(house.id, resident);
+          // Couché : plus de travail, sauf finir de rapporter ce qu'on porte.
+          if (sleepers.has(key) || (options.bedtime() && workers.get(key)?.activity.phase !== 'returning')) continue;
           present.add(key);
           let worker = workers.get(key);
           if (!worker || worker.job !== job) {
-            const from = stroll(house, resident);
+            const from = shown.get(key) ?? stroll(house, resident);
             worker = { x: from.x, z: from.z, activity: { phase: 'idle' }, job, heading: from.heading, walking: false };
           }
           const world: WorkerWorld = {
-            walk,
+            walk: (from, to, step) => walk(key, from, to, step),
             nextTask: (w) =>
               job === 'lumberjack'
                 ? lumberjackTask(w, house, resident)
@@ -202,17 +314,9 @@ export function createVillage(options: VillageOptions): Village {
       for (const key of workers.keys()) if (!present.has(key)) workers.delete(key);
     },
     pose(id, resident) {
-      const key = keyOf(id, resident);
-      const worker = workers.get(key);
-      if (worker) {
-        const { x, z, heading, walking, activity } = worker;
-        return { x, z, heading, walking, working: activity.phase === 'working' };
-      }
-      const seen = remote.get(key);
-      // Sans nouvelles récentes, l'habitant d'un autre joueur retourne flâner.
-      if (seen && Date.now() - seen.at < 1500) return seen;
-      const house = houses().find((h) => h.id === id);
-      return house ? stroll(house, resident) : { x: 0, z: 0, heading: 0, walking: false, working: false };
+      const at = poseOf(id, resident);
+      shown.set(keyOf(id, resident), at);
+      return at;
     },
     states: () =>
       [...workers].map(([key, { x, z, heading, walking, activity }]) => {

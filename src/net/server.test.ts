@@ -217,6 +217,26 @@ describe('serveur de partie', () => {
     await until(() => stocks().at(-1) === 43);
   });
 
+  it('fait manger les habitants, qui meurent sans nourriture', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0, mealSeconds: 0.05 });
+    const uma = await join('Uma');
+    const send = uma.connection.send;
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    for (let tree = 0; tree < 3; tree++) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    send({ type: 'build', kind: 'house', points: [[-6, 0], [-6, -1]] });
+    const meals = () => uma.received.flatMap((m) => (m.type === 'meal' ? [m.houses[0].needs] : []));
+    await until(() => meals().some((needs) => needs.every((n) => n.dead)));
+    expect(meals()[0]).toEqual([
+      { satisfaction: 50, missed: 1, dead: false },
+      { satisfaction: 50, missed: 1, dead: false },
+    ]);
+  });
+
   it('laisse refuser une demande de coop', async () => {
     await server.close();
     server = await startServer({ seed: 42, root: '.', port: 0 });

@@ -44,6 +44,8 @@ export function createTownHallLayer(scene: Scene, terrain: Terrain, shadows: Sha
     root.position.set(x, terrain.heightAt(x, z), z);
     // La façade (+z local) regarde vers le second point.
     root.rotation.y = Math.atan2(fx - x, fz - z);
+    // À la taille des habitants, et toujours plus haut que les maisons.
+    root.scaling.y = 1.25;
     const parts = createParts(scene);
     const { box, cylinder, add } = parts;
     const attach = add;

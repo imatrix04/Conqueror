@@ -10,14 +10,20 @@
     <canvas id="game"></canvas>
     <div id="help" hidden><kbd>ZQSD</kbd> se déplacer <kbd>Molette</kbd> zoom, maintenue : tourner <kbd>B</kbd> construire <kbd>Clic</kbd> couper, ramasser, déposer, cultiver</div>
     <div id="roster" hidden></div>
+    <div id="clock" hidden></div>
     <div id="message" hidden></div>
     <div id="coop-request" hidden>
       <p id="coop-question"></p>
       <button id="coop-accept" type="button">Accepter</button>
       <button id="coop-refuse" type="button">Refuser</button>
     </div>
-    <div id="wood" hidden></div>
-    <div id="food" hidden></div>
+    <div id="resources" hidden>
+      <span title="Bois"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="10" width="21" height="13" rx="6" fill="#7a5232"/><circle cx="23" cy="16.5" r="6.5" fill="#d9b078" stroke="#7a5232" stroke-width="2"/><circle cx="23" cy="16.5" r="2.5" fill="none" stroke="#a9794a" stroke-width="1.5"/></svg><b id="res-wood">0</b></span>
+      <span title="Habitants"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="10" r="5" fill="#e8b48a"/><path fill="#5f7048" d="M3 28c0-7 4-11 9-11s9 4 9 11z"/><circle cx="23" cy="12" r="4" fill="#e8b48a"/><path fill="#9c4a63" d="M18 28c0-6 2-10 5-10s7 4 7 10z"/></svg><b id="res-people">0</b></span>
+      <span title="Satisfaction"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="#ffd34d"/><g fill="#5e3d25"><circle cx="11" cy="13" r="2"/><circle cx="21" cy="13" r="2"/></g><path fill="none" stroke="#5e3d25" stroke-width="2.5" stroke-linecap="round" d="M10 20c3 4 9 4 12 0"/></svg><b id="res-mood">–</b></span>
+      <span title="Blé"><svg viewBox="0 0 32 32" aria-hidden="true"><path stroke="#c99b3a" stroke-width="2" d="M16 30V10"/><g fill="#f2c94c"><ellipse cx="16" cy="6" rx="3" ry="5"/><ellipse cx="11" cy="12" rx="3" ry="5" transform="rotate(-35 11 12)"/><ellipse cx="21" cy="12" rx="3" ry="5" transform="rotate(35 21 12)"/><ellipse cx="11" cy="20" rx="3" ry="5" transform="rotate(-35 11 20)"/><ellipse cx="21" cy="20" rx="3" ry="5" transform="rotate(35 21 20)"/></g></svg><b id="res-wheat">0</b></span>
+      <span title="Patates"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="18" rx="12" ry="9" fill="#c99a5b" transform="rotate(-18 16 18)"/><g fill="#8a6236"><circle cx="12" cy="16" r="1.4"/><circle cx="19" cy="21" r="1.4"/><circle cx="22" cy="14" r="1.4"/></g></svg><b id="res-potato">0</b></span>
+    </div>
     <div id="house" hidden></div>
     <div id="sow" hidden>
       <strong>Semer</strong>

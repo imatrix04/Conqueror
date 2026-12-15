@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
 /** À changer quand les messages ou la génération du monde changent : voir src/net/protocol.ts. */
-const PROTOCOL = 11;
+const PROTOCOL = 12;
 const DEFAULT_PORT = 7777;
 const MAX_PLAYERS = 12;
 const MAX_NAME = 16;
@@ -20,6 +20,10 @@ const HOUSE_COST = 8;
 const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper'];
 const STORAGE_CAPACITY = 40;
 const KEPT_CAPACITY = 100;
+/** Doivent suivre src/game/needs.ts. */
+const MEAL_SECONDS = 200;
+const STARVE_AFTER = 5;
+const START_SATISFACTION = 70;
 /** Doit suivre TERRITORY_RADIUS (src/game/territory.ts). */
 const TERRITORY_RADIUS = 35;
 /** Doivent suivre CARRY_MAX et LOGS_PER_TREE (src/game/wood.ts). */
@@ -106,6 +110,20 @@ function fenceCost(points) {
   return Math.ceil(sections / SECTIONS_PER_WOOD);
 }
 
+/** Un repas pris dans les réserves `food` (diminuées d'autant). */
+function serveMeal(needs, food) {
+  if (needs.dead) return needs;
+  const clamp = (value) => Math.max(0, Math.min(100, value));
+  const crop = food.potato > food.wheat ? 'potato' : 'wheat';
+  if (food[crop] <= 0) {
+    const missed = needs.missed + 1;
+    return { satisfaction: clamp(needs.satisfaction - 20), missed, dead: missed >= STARVE_AFTER };
+  }
+  const variety = food.wheat > 0 && food.potato > 0;
+  food[crop] -= 1;
+  return { satisfaction: clamp(needs.satisfaction + (variety ? 10 : 5)), missed: 0, dead: false };
+}
+
 /** Adresses IPv4 de la machine, les plus probables d'un réseau domestique d'abord. */
 function localAddresses() {
   const rank = (address) => (address.startsWith('192.168.') ? 0 : address.startsWith('10.') ? 1 : 2);
@@ -116,7 +134,7 @@ function localAddresses() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1 }) {
+function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS }) {
   const server = http.createServer(serveFiles(path.resolve(root)));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192 });
   /** socket -> joueur, pour ceux qui ont donné leur nom. */
@@ -265,7 +283,10 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       }
       const construction = { id: nextConstructionId++, kind, points, owner: player.id };
       if (kind === 'storage') construction.stock = 0;
-      if (kind === 'house') construction.jobs = ['idle', 'idle'];
+      if (kind === 'house') {
+        construction.jobs = ['idle', 'idle'];
+        construction.needs = [0, 1].map(() => ({ satisfaction: START_SATISFACTION, missed: 0, dead: false }));
+      }
       constructions.set(construction.id, construction);
       // Envoyée à tous, auteur compris : chacun l'applique dans le même ordre.
       broadcast({ type: 'built', construction });
@@ -314,6 +335,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const { resident, job } = message;
       if (house?.kind !== 'house' || house.owner !== player.id || !JOBS.includes(job)) return;
       if (resident !== 0 && resident !== 1) return;
+      if (house.needs[resident].dead) return;
       house.jobs[resident] = job;
       loads.delete(`${house.id}-${resident}`);
       broadcast({ type: 'job', id: house.id, resident, job });
@@ -442,6 +464,23 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     sockets.handleUpgrade(request, socket, head, (ws) => sockets.emit('connection', ws));
   });
 
+  /** Les habitants des joueurs présents mangent ; ceux des absents attendent leur retour. */
+  const meals = setInterval(() => {
+    const present = new Set([...players.values()].map((p) => p.id));
+    const houses = [...constructions.values()].filter((c) => c.kind === 'house' && present.has(c.owner));
+    if (houses.length === 0) return;
+    for (const house of houses) {
+      house.needs = house.needs.map((needs) => serveMeal(needs, foodOf(house.owner)));
+      // Un mort ne travaille plus.
+      house.jobs = house.jobs.map((job, i) => (house.needs[i].dead ? 'idle' : job));
+    }
+    broadcast({
+      type: 'meal',
+      houses: houses.map(({ id, needs, jobs }) => ({ id, needs, jobs })),
+      food: [...new Set(houses.map((h) => h.owner))].map((owner) => [owner, foodOf(owner)]),
+    });
+  }, mealSeconds * 1000);
+
   // Écarte les joueurs disparus sans prévenir (Wi-Fi coupé, mise en veille).
   const heartbeat = setInterval(() => {
     for (const socket of sockets.clients) {
@@ -456,6 +495,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   const close = () =>
     new Promise((resolve) => {
       clearInterval(heartbeat);
+      clearInterval(meals);
       for (const timer of regrowing.values()) clearTimeout(timer);
       for (const socket of sockets.clients) socket.terminate();
       server.close(() => resolve());
@@ -465,6 +505,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   return new Promise((resolve, reject) => {
     server.once('error', (error) => {
       clearInterval(heartbeat);
+      clearInterval(meals);
       reject(error);
     });
     server.listen(port, '0.0.0.0', () => resolve({ port: server.address().port, close }));

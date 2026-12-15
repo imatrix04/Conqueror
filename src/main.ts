@@ -15,13 +15,17 @@ import { applyRoads, type RoadPoint } from './game/roads';
 import type { Tree } from './game/trees';
 import { createCameraControl, relativeToCamera } from './camera';
 import { createActions } from './chop';
-import { isKept, JOB_NAMES, roomIn, storageCapacity, type Job } from './game/jobs';
-import { createHouseLayer } from './render/house';
+import { isKept, JOB_NAMES, roomIn, type Job } from './game/jobs';
+import { createHouseLayer, MARKS } from './render/house';
+import { personOf } from './game/people';
 import { createVillage } from './village';
 import { isPlot, padOf } from './game/storage';
 import { CROPS, stageOf, type Crop, type Food } from './game/farming';
 import { createFarm } from './farm';
 import { createFieldLayer } from './render/fields';
+import { createDayNight } from './render/daynight';
+import { MEAL_SECONDS, newNeeds, serveMeal, STARVE_AFTER, villageSatisfaction, type Needs } from './game/needs';
+import { isBedtime } from './game/daytime';
 import { LOGS_PER_TREE, REGROW_SECONDS, WOOD_PER_STUMP } from './game/wood';
 import { createStorageLayer } from './render/storage';
 import { createTownHallLayer } from './render/townhall';
@@ -78,6 +82,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
   sun.shadowMinZ = 1;
   sun.shadowMaxZ = 160;
   const shadows = new ShadowGenerator(2048, sun);
+  const daynight = createDayNight(scene, sun, sky);
   shadows.usePercentageCloserFiltering = true;
   shadows.bias = 0.002;
   // Les ombres ne couvrent que les environs du joueur, pour rester nettes sur une grande carte.
@@ -140,6 +145,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const showHouse = () => {
     const house = ourHouses().find((h) => h.id === openedHouse);
     housePanel.hidden = !house;
+    houseLayer.highlight(house?.id ?? null);
     if (!house) return;
     const button = (label: string, action: () => void, active = false) => {
       const result = Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: active ? 'active' : '' });
@@ -149,25 +155,42 @@ function startGame({ name, seed, connection, invite }: Session): void {
       };
       return result;
     };
-    const lines = (house.jobs ?? []).map((job, resident) => {
-      const line = document.createElement('div');
-      line.append(
-        Object.assign(document.createElement('b'), { textContent: `Habitant ${resident + 1}` }),
+    const cards = (house.jobs ?? []).map((job, resident) => {
+      const person = personOf(seed, house.id, resident);
+      const card = document.createElement('section');
+      card.style.setProperty('--mark', MARKS[resident]);
+      const jobs = document.createElement('div');
+      jobs.append(
         ...(Object.keys(JOB_NAMES) as Job[]).map((next) =>
           button(JOB_NAMES[next], () => chooseJob(house.id, resident, next), job === next),
         ),
       );
-      return line;
+      const needs = house.needs?.[resident] ?? newNeeds();
+      const gauge = Object.assign(document.createElement('progress'), { max: 100, value: needs.satisfaction });
+      gauge.className = needs.satisfaction < 35 ? 'low' : '';
+      const state = needs.dead
+        ? 'Mort de faim'
+        : needs.missed > 0
+          ? `A faim : ${needs.missed} repas manqué(s) sur ${STARVE_AFTER}`
+          : `Satisfaction : ${needs.satisfaction} %`;
+      card.append(
+        Object.assign(document.createElement('b'), { textContent: `${person.first} ${person.last}` }),
+        Object.assign(document.createElement('small'), { textContent: `${person.female ? 'Femme' : 'Homme'} · ${person.age} ans` }),
+        gauge,
+        Object.assign(document.createElement('small'), { textContent: state, className: needs.missed > 0 ? 'hungry' : '' }),
+        ...(needs.dead ? [] : [jobs]),
+      );
+      return card;
     });
-    const header = document.createElement('div');
+    const header = document.createElement('header');
     header.append(
-      Object.assign(document.createElement('b'), { textContent: 'Maison' }),
+      Object.assign(document.createElement('b'), { textContent: `Famille ${personOf(seed, house.id, 0).last}` }),
       button('Fermer', () => {
         openedHouse = null;
         showHouse();
       }),
     );
-    housePanel.replaceChildren(header, ...lines);
+    housePanel.replaceChildren(header, ...cards);
   };
   const setJob = (house: number, resident: number, job: Job) => {
     constructions = constructions.map((c) =>
@@ -180,6 +203,45 @@ function startGame({ name, seed, connection, invite }: Session): void {
     connection ? connection.send({ type: 'job', id: house, resident, job }) : setJob(house, resident, job);
   const fieldLayer = createFieldLayer(scene, terrain, shadows);
   const food: Food = { wheat: 0, potato: 0 };
+  let warningTimer = 0;
+  const warn = (text: string) => {
+    const message = document.querySelector<HTMLElement>('#message')!;
+    message.textContent = text;
+    message.hidden = false;
+    clearTimeout(warningTimer);
+    warningTimer = window.setTimeout(() => (message.hidden = true), 5000);
+  };
+  const showHouses = (all: readonly Construction[]) => {
+    houseLayer.show(
+      all
+        .filter((c) => c.kind === 'house')
+        .map((c) => ({
+          id: c.id,
+          points: c.points,
+          people: [0, 1].map((i) => ({ ...personOf(seed, c.id, i), dead: c.needs?.[i]?.dead })),
+        })),
+    );
+  };
+  /** Applique un repas, et prévient si nos habitants ont faim ou meurent. */
+  const applyMeal = (meals: { id: number; needs: Needs[]; jobs: Job[] }[]) => {
+    const deaths: string[] = [];
+    let hungry = false;
+    for (const { id: house, needs } of meals) {
+      const before = constructions.find((c) => c.id === house);
+      if (before?.owner !== id) continue;
+      needs.forEach((now, i) => {
+        if (now.dead && !before.needs?.[i]?.dead) deaths.push(personOf(seed, house, i).first);
+        else if (!now.dead && now.missed > 0) hungry = true;
+      });
+    }
+    const updates = new Map(meals.map((m) => [m.id, m]));
+    constructions = constructions.map((c) => (updates.has(c.id) ? { ...c, ...updates.get(c.id)! } : c));
+    showHouses(constructions);
+    showHouse();
+    showResources();
+    if (deaths.length > 0) warn(`${deaths.join(' et ')} : mort de faim.`);
+    else if (hungry) warn('Tes habitants ont faim ! Sème et récolte des champs.');
+  };
   const fields = () => constructions.filter((c) => c.kind === 'field');
   const fieldViews = () =>
     fields().map(({ points, crop, sownAt = 0 }) => ({ points, crop, stage: crop ? stageOf(crop, (Date.now() - sownAt) / 1000) : (0 as const) }));
@@ -190,11 +252,23 @@ function startGame({ name, seed, connection, invite }: Session): void {
     drawnStages = stagesKey();
     fieldLayer.show(fieldViews());
   };
-  /** Réserves de nourriture à l'écran, dès qu'il y a un champ. */
-  const showFood = () => {
-    const panel = document.querySelector<HTMLElement>('#food')!;
-    panel.hidden = fields().length === 0 && food.wheat + food.potato === 0;
-    panel.textContent = `${CROPS.wheat.name} : ${food.wheat} · ${CROPS.potato.name} : ${food.potato}`;
+  /** Réserves du village : bois, habitants, blé et patates. */
+  const showResources = () => {
+    const set = (name: string, value: number) => {
+      document.querySelector<HTMLElement>(`#res-${name}`)!.textContent = String(value);
+    };
+    set('wood', wood());
+    const villagers = constructions
+      .filter((c) => c.kind === 'house' && isAlly(builder(), c.owner))
+      .flatMap((c) => c.needs ?? [newNeeds(), newNeeds()]);
+    set('people', villagers.filter((n) => !n.dead).length);
+    const satisfaction = villageSatisfaction(villagers);
+    const mood = document.querySelector<HTMLElement>('#res-mood')!;
+    mood.textContent = satisfaction === null ? '–' : `${satisfaction} %`;
+    mood.classList.toggle('low', satisfaction !== null && satisfaction < 35);
+    set('wheat', food.wheat);
+    set('potato', food.potato);
+    document.querySelector<HTMLElement>('#resources')!.hidden = false;
   };
   const setCrop = (field: number, crop: Crop | undefined) => {
     constructions = constructions.map((c) => (c.id === field ? { ...c, crop, sownAt: Date.now() } : c));
@@ -203,19 +277,14 @@ function startGame({ name, seed, connection, invite }: Session): void {
   const harvested = (field: number, crop: Crop, amount: number, byMe: boolean) => {
     if (byMe) food[crop] += amount;
     setCrop(field, undefined);
-    showFood();
+    showResources();
   };
   /** Entrepôts et hôtel de ville : ils barrent le passage. */
   let buildings: Construction[] = [];
   let carried = 0;
-  /** Compteur de bois à l'écran, et fagot sur le dos. */
   const showWood = () => {
-    const own = ourStorages();
-    const stock = own.reduce((sum, s) => sum + (s.stock ?? 0), 0);
-    const capacity = own.reduce((sum, s) => sum + storageCapacity(kept(s.id)), 0);
-    const panel = document.querySelector<HTMLElement>('#wood')!;
-    panel.hidden = false;
-    panel.textContent = `Bois porté : ${carried}/9` + (own.length > 0 ? ` · En entrepôt : ${stock}/${capacity}` : '');
+    showResources();
+    // Le fagot sur le dos montre ce que l'on porte.
     character.carry(carried);
   };
   let standingTrees = world.trees;
@@ -245,10 +314,10 @@ function startGame({ name, seed, connection, invite }: Session): void {
     fenceLayer.show(fences);
     storageLayer.show(storages.map((s) => ({ id: s.id, points: s.points, stock: s.stock ?? 0 })));
     townHallLayer.show(next.filter((c) => c.kind === 'townhall'));
-    houseLayer.show(next.filter((c) => c.kind === 'house'));
+    showHouses(next);
     showHouse();
     showFields();
-    showFood();
+    showResources();
     refreshTrees();
     showWood();
   };
@@ -334,7 +403,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
         const payment = pay(buildCost(kind, points), carried, ourStorages());
         if (!payment) return;
         spend(payment, true);
-        return add({ id: ++localId, kind, points, owner: id });
+        const household = kind === 'house' ? { jobs: ['idle', 'idle'] as Job[], needs: [newNeeds(), newNeeds()] } : {};
+        return add({ id: ++localId, kind, points, owner: id, ...household });
       }
       // La portée est vérifiée à partir de la dernière position envoyée.
       connection.send({ type: 'state', ...player, walking: false });
@@ -428,6 +498,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
 
   // Les habitants au travail : en réseau, le serveur valide ce qu'ils font.
   const village = createVillage({
+    bedtime: () => isBedtime(daynight.hour()),
     builder,
     constructions: () => constructions,
     trees: world.trees,
@@ -483,6 +554,11 @@ function startGame({ name, seed, connection, invite }: Session): void {
         else if (message.type === 'stored') setStock(message.id, message.stock, message.player === id, message.carried);
         else if (message.type === 'job') setJob(message.id, message.resident, message.job);
         else if (message.type === 'residents') village.receive(message.states);
+        else if (message.type === 'meal') {
+          const mine = message.food.find(([owner]) => owner === id);
+          if (mine) Object.assign(food, mine[1]);
+          applyMeal(message.houses);
+        }
         else if (message.type === 'sown') setCrop(message.id, message.crop);
         else if (message.type === 'harvested') harvested(message.id, message.crop, message.amount, message.player === id);
         else if (message.type === 'coop') {
@@ -498,6 +574,8 @@ function startGame({ name, seed, connection, invite }: Session): void {
     );
   }
   let sinceSent = 0;
+
+  let sinceMeal = 0;
 
   engine.runRenderLoop(() => {
     // Plafonné pour éviter un bond après une mise en veille de la fenêtre.
@@ -518,11 +596,21 @@ function startGame({ name, seed, connection, invite }: Session): void {
     }
     // La caméra suit le relief avec un peu d'inertie.
     camera.target.set(player.x, camera.target.y + (ground + 1 - camera.target.y) * Math.min(1, dt * 6), player.z);
+    daynight.update(dt, player, terrain.heightAt);
     sun.position.copyFrom(sun.direction).scaleInPlace(-70).addInPlace(camera.target);
     view.update();
     map.forest.update(camera.position, camera.target, dt);
     buildMode.update();
     actions.update(dt);
+    if (!connection && (sinceMeal += dt) >= MEAL_SECONDS) {
+      sinceMeal = 0;
+      const meals = ourHouses().map((h) => {
+        const needs = (h.needs ?? [newNeeds(), newNeeds()]).map((n) => serveMeal(n, food));
+        const jobs = (h.jobs ?? ['idle', 'idle']).map((job, i): Job => (needs[i].dead ? 'idle' : job));
+        return { id: h.id, needs, jobs };
+      });
+      if (meals.length > 0) applyMeal(meals);
+    }
     village.update(dt);
     houseLayer.update(dt, village.pose);
     // On s\'éloigne : le panneau de la maison se referme.
@@ -544,6 +632,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     scene.render();
     tag.place(character.root.position);
     others.placeTags();
+    houseLayer.placeTags();
   });
 
   window.addEventListener('resize', () => engine.resize());

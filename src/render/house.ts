@@ -8,6 +8,10 @@ import type { Villager } from '../village';
 import type { RoadPoint } from '../game/roads';
 import type { Terrain } from '../game/terrain';
 import { createCharacter, type Character } from './character';
+import { createNameTag } from './others';
+import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { Person } from '../game/people';
 import { flatMaterial } from './lowpoly';
 import { createParts } from './parts';
 import { thatchRoof } from './thatch';
@@ -18,7 +22,11 @@ const CLOTHES = ['#7a5c8e', '#a8793a', '#4f7a8c', '#8c4a4a', '#5c7a4f', '#6b6b78
 export interface HouseView {
   id: number;
   points: RoadPoint[];
+  people: (Person & { dead?: boolean })[];
 }
+
+/** Couleur qui désigne chaque habitant d'une maison sélectionnée. */
+export const MARKS = ['#ffd34d', '#5fd0ff'];
 
 export interface HouseLayer {
   show(houses: readonly HouseView[]): void;
@@ -26,7 +34,14 @@ export interface HouseLayer {
   preview(points: RoadPoint[] | null, blocked?: boolean): void;
   /** Anime les habitants là où `pose` les place. */
   update(dt: number, pose: (house: number, resident: number) => Villager): void;
+  /** Met en valeur les habitants d'une maison, avec leurs noms. */
+  highlight(house: number | null): void;
+  /** Après le rendu : les noms suivent les têtes. */
+  placeTags(): void;
 }
+
+/** Étirement en hauteur : un habitant doit passer la porte. */
+const HEIGHT = 1.3;
 
 /** Chaumière médiévale : pierre, colombages, grand toit de chaume et cheminée. */
 export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: ShadowGenerator): HouseLayer {
@@ -58,6 +73,7 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
     root.position.set(x, terrain.heightAt(x, z), z);
     // La façade (+z local) regarde vers le second point.
     root.rotation.y = Math.atan2(fx - x, fz - z);
+    root.scaling.y = HEIGHT;
     const parts = createParts(scene);
     const { box, cylinder, ball, add } = parts;
     const [w, d] = [HOUSE_WIDTH / 2 - 0.3, HOUSE_DEPTH / 2 - 0.3];
@@ -174,6 +190,29 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
   const residents = new Map<string, Character>();
   /** Temps avant le prochain geste de chaque habitant au travail. */
   const gestures = new Map<string, number>();
+  let selected: number | null = null;
+  let marks: { key: string; ring: Mesh; tag: ReturnType<typeof createNameTag> }[] = [];
+  const ringMaterials = MARKS.map((hex, i) => {
+    const material = flatMaterial(scene, `mark${i}`, hex);
+    material.emissiveColor = Color3.FromHexString(hex);
+    material.disableLighting = true;
+    return material;
+  });
+  const highlight = (id: number | null) => {
+    selected = id;
+    for (const { ring, tag } of marks) {
+      ring.dispose();
+      tag.dispose();
+    }
+    const house = houses.find((h) => h.id === id);
+    marks = (house?.people ?? []).flatMap((person, i) => {
+      if (person.dead) return [];
+      const ring = CreateTorus(`ring${i}`, { diameter: 1.15, thickness: 0.1, tessellation: 24 }, scene);
+      ring.material = ringMaterials[i];
+      ring.isPickable = false;
+      return [{ key: `${id}-${i}`, ring, tag: createNameTag(scene, `${person.first} ${person.last}`) }];
+    });
+  };
 
   return {
     show(next) {
@@ -192,12 +231,13 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
       }
       for (const [key, { id, points }] of wanted) if (!built.has(key)) built.set(key, build(points, id));
       const present = new Set<string>();
-      for (const { id } of houses) {
+      for (const { id, people } of houses) {
         for (let i = 0; i < HOUSE_RESIDENTS; i++) {
           const key = `${id}-${i}`;
           present.add(key);
           if (!residents.has(key)) {
-            residents.set(key, createCharacter(scene, shadows, CLOTHES[(id * HOUSE_RESIDENTS + i) % CLOTHES.length]));
+            const color = CLOTHES[(id * HOUSE_RESIDENTS + i) % CLOTHES.length];
+            residents.set(key, createCharacter(scene, shadows, color, people[i]?.female));
           }
         }
       }
@@ -206,22 +246,43 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
         character.dispose();
         residents.delete(key);
       }
+      highlight(selected);
+    },
+    highlight,
+    placeTags() {
+      for (const { key, tag } of marks) {
+        const character = residents.get(key);
+        if (!character) continue;
+        if (character.root.isEnabled()) tag.place(character.root.position);
+        else tag.hide();
+      }
     },
     preview(points, blocked) {
       if (ghost) remove(ghost);
       ghost = points ? build(points, 0, blocked ? taken : free) : undefined;
     },
     update(dt, pose) {
-      for (const { id } of houses) {
+      for (const { id, people } of houses) {
         for (let i = 0; i < HOUSE_RESIDENTS; i++) {
           const key = `${id}-${i}`;
           const character = residents.get(key);
           if (!character) continue;
+          // Mort de faim : il ne reparaît plus.
+          if (people[i]?.dead) {
+            character.root.setEnabled(false);
+            continue;
+          }
           const at = pose(id, i);
           const wait = (gestures.get(key) ?? 0) - dt;
           if (at.working && wait <= 0) character.chop();
           gestures.set(key, at.working && wait <= 0 ? 0.6 : wait);
           character.update(at, terrain.heightAt(at.x, at.z), at.walking, dt);
+          character.root.setEnabled(!at.asleep);
+          for (const mark of marks) {
+            if (mark.key !== key) continue;
+            mark.ring.position.set(at.x, terrain.heightAt(at.x, at.z) + 0.12, at.z);
+            mark.ring.setEnabled(!at.asleep);
+          }
         }
       }
     },
