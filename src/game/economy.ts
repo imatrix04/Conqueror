@@ -1,6 +1,7 @@
 // Ce que coûtent les constructions, et comment on les paie.
 // Le serveur refait les mêmes calculs : voir electron/server.cjs.
 import type { Kind } from './constructions';
+import { isPlant, PLANT_COST } from './plants';
 import type { RoadPoint } from './roads';
 import { countOf, withdraw, type Shelf, type Stock } from './stock';
 
@@ -41,6 +42,7 @@ export function buildCost(kind: Kind, path: readonly RoadPoint[]): number {
   if (kind === 'fence') return fenceCost(path);
   if (kind === 'house') return HOUSE_COST;
   if (kind === 'lamp') return LAMP_COST;
+  if (isPlant(kind)) return PLANT_COST;
   if (kind === 'pasture') return PASTURE_COST;
   if (kind === 'sawmill') return SAWMILL_COST;
   if (kind === 'quarry') return QUARRY_COST;

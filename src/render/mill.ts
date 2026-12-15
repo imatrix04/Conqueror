@@ -23,13 +23,17 @@ export interface MillLayer {
   update(dt: number): void;
 }
 
-/** Étirement en hauteur de la tour, et échelle d'ensemble : la porte doit dépasser un habitant (1,8 m). */
-const HEIGHT = 1.2;
-const SCALE = 1.8;
 /** Tours par seconde des ailes. */
-const TURN_SPEED = 0.6;
+const TURN_SPEED = 0.5;
+/** Hauteur de l'axe des ailes, et distance des ailes à l'axe de la tour. */
+const HUB_HEIGHT = 5.5;
+const HUB_OUT = 1.95;
+/** Longueur d'un bras : les ailes balaient un disque de 6 m, dans l'emprise du moulin. */
+const ARM_REACH = 3.0;
+/** Rayon de la tour à la hauteur `y` : elle s'affine du pied (2,15 m) au sommet (1,5 m). */
+const towerRadius = (y: number) => 2.15 - ((y - 0.5) / 5.2) * 0.65;
 
-/** Moulin à vent : une tour de pierre, un toit pointu en bois, et quatre ailes à claies. */
+/** Moulin à vent : une tour de pierre crépie, un toit pointu en bois, et quatre ailes à claies. */
 export function createMillLayer(scene: Scene, terrain: Terrain, shadows: ShadowGenerator): MillLayer {
   const paint = (name: string, hex: string) => flatMaterial(scene, `mill-${name}`, hex);
   const stones = [paint('stone', '#9a948a'), paint('stoneLight', '#b3ad9f')];
@@ -56,63 +60,61 @@ export function createMillLayer(scene: Scene, terrain: Terrain, shadows: ShadowG
     const [[x, z], [fx, fz]] = points;
     const root = new TransformNode('mill', scene);
     root.position.set(x, terrain.heightAt(x, z), z);
-    // La façade (+z local) regarde vers le second point.
+    // La façade (+z local) regarde vers le second point. Tailles réelles : la porte fait 2 m.
     root.rotation.y = Math.atan2(fx - x, fz - z);
-    // Uniforme : les ailes tournent sans se déformer. Seule la tour est étirée.
-    root.scaling.setAll(SCALE);
-    const shell = new TransformNode('shell', scene);
-    shell.parent = root;
-    shell.scaling.y = HEIGHT;
     const body = createParts(scene);
     const { box, cylinder, add } = body;
 
-    // Soubassement de pierre, tour crépie qui s'affine, anneau de bois au sommet.
-    add(cylinder(0.5, 2.9, 3.1, 10), stones[0], 0, -0.05, 0);
-    add(cylinder(3.0, 1.7, 2.5, 10), plaster, 0, 1.7, 0);
-    for (const [height, radius] of [[0.9, 2.25], [1.9, 2.1], [2.8, 1.85]]) add(cylinder(0.1, radius, radius, 10), timber, 0, height, 0);
-    add(cylinder(0.3, 1.95, 1.8, 10), timber, 0, 3.3, 0);
-    // Pierres d'angle apparentes autour de la porte.
-    for (let i = 0; i < 4; i++) add(box(0.34, 0.2, 0.2), stones[i % 2], i % 2 ? -0.75 : 0.75, 0.25 + i * 0.3, 1.18 - i * 0.02);
+    // Soubassement de pierre, tour crépie qui s'affine, cerclée de bois, couronne au sommet.
+    add(cylinder(0.5, 4.8, 4.95, 10), stones[0], 0, 0.25, 0);
+    add(cylinder(5.2, 2 * towerRadius(5.7), 2 * towerRadius(0.5), 10), plaster, 0, 3.1, 0);
+    for (const y of [1.6, 3.0, 4.4]) add(cylinder(0.14, 2 * towerRadius(y) + 0.12, 2 * towerRadius(y) + 0.12, 10), timber, 0, y, 0);
+    add(cylinder(0.3, 3.3, 3.3, 10), timber, 0, 5.85, 0);
 
-    // Toit pointu en bois, et sa girouette.
-    add(cylinder(1.5, 0, 2.05, 10), roof, 0, 4.2, 0);
-    add(cylinder(0.5, 0.04, 0.04, 4), timber, 0, 5.2, 0);
-    add(box(0.5, 0.2, 0.04), timber, 0.2, 5.35, 0);
+    // Toit pointu en bois, débordant, et sa girouette.
+    add(cylinder(2.0, 0.1, 3.7, 10), roof, 0, 7.0, 0);
+    add(cylinder(0.7, 0.05, 0.05, 4), timber, 0, 8.3, 0);
+    add(box(0.55, 0.22, 0.04), timber, 0.22, 8.5, 0);
 
-    // Porte, petites fenêtres éclairées, et marches.
-    add(box(0.8, 1.3, 0.12), timber, 0, 0.75, 1.17);
-    add(box(0.6, 1.15, 0.12), wood, 0, 0.7, 1.2);
-    add(box(0.08, 0.14, 0.06), glow, 0.2, 0.7, 1.27);
-    add(box(1.2, 0.14, 0.4), stones[1], 0, 0.1, 1.5);
-    for (const [wy, wx, wz, turn] of [[2.0, 0, 1.0, 0], [2.4, -1.0, 0.6, 0.9], [2.4, 1.0, 0.6, -0.9]]) {
-      add(box(0.36, 0.5, 0.1), hole, wx, wy, wz).rotation.y = turn;
+    // Porte dans son encadrement, éclairée, et sa marche.
+    add(box(1.25, 2.15, 0.12), timber, 0, 1.58, towerRadius(1.5) - 0.04);
+    add(box(1.0, 1.95, 0.12), wood, 0, 1.5, towerRadius(1.5) + 0.02);
+    add(box(0.08, 0.14, 0.06), glow, 0.32, 1.5, towerRadius(1.5) + 0.09);
+    add(box(1.6, 0.25, 0.6), stones[1], 0, 0.125, 2.75);
+    // Fenêtres sur la tour : chacune suit le mur, à son angle.
+    for (const [wy, angle] of [[3.4, 0], [2.6, 1.1], [2.6, -1.1], [4.4, 0.9], [4.4, -0.9]]) {
+      const r = towerRadius(wy);
+      const window = add(box(0.4, 0.6, 0.12), hole, Math.sin(angle) * (r + 0.01), wy, Math.cos(angle) * (r + 0.01));
+      window.rotation.y = angle;
     }
-    // Deux sacs de farine contre le mur et un petit tonneau.
+    // Deux sacs de farine sur le soubassement, contre la tour, et un tonneau à côté.
     for (const sx of [-1, 1]) {
-      add(box(0.5, 0.4, 0.38), flour, sx * 1.15, 0.2, 1.1);
-      add(box(0.26, 0.1, 0.2), timber, sx * 1.15, 0.45, 1.1);
+      add(box(0.5, 0.4, 0.38), flour, sx * 1.5, 0.7, 1.7).rotation.y = sx * 0.55;
+      add(box(0.26, 0.1, 0.2), timber, sx * 1.5, 0.95, 1.7).rotation.y = sx * 0.55;
     }
-    add(cylinder(0.5, 0.4, 0.4, 8), wood, -1.6, 0.25, 0.4);
-    body.merge(shadows, shell, ghost);
+    add(cylinder(0.7, 0.55, 0.65, 8), wood, -1.9, 0.35, 2.55);
+    // L'arbre des ailes sort de la tour, sous la couronne.
+    add(cylinder(0.9, 0.3, 0.3, 8), timber, 0, HUB_HEIGHT, towerRadius(HUB_HEIGHT) + 0.2).rotation.x = Math.PI / 2;
+    body.merge(shadows, root, ghost);
 
     // Les ailes : un moyeu, quatre bras et leurs claies de toile, tournant autour de l'axe `z`.
     const sails = new TransformNode('sails', scene);
     sails.parent = root;
-    sails.position.set(0, 3.0 * HEIGHT, 1.15);
+    sails.position.set(0, HUB_HEIGHT, HUB_OUT);
     const blades = createParts(scene);
-    blades.add(blades.cylinder(0.5, 0.35, 0.45, 8), timber, 0, 0, 0.05).rotation.x = Math.PI / 2;
-    blades.add(blades.cylinder(0.2, 0.12, 0.2, 8), wood, 0, 0, 0.35).rotation.x = Math.PI / 2;
+    blades.add(blades.cylinder(0.4, 0.5, 0.6, 8), timber, 0, 0, 0).rotation.x = Math.PI / 2;
+    blades.add(blades.cylinder(0.15, 0.25, 0.25, 8), wood, 0, 0, 0.25).rotation.x = Math.PI / 2;
     for (let arm = 0; arm < 4; arm++) {
       const turn = (arm * Math.PI) / 2;
       const [dx, dy] = [-Math.sin(turn), Math.cos(turn)];
       // Une pièce posée `along` le long du bras et `across` de côté, tournée avec lui.
       const place = (mesh: ReturnType<typeof blades.box>, material: StandardMaterial, along: number, across = 0) => {
-        blades.add(mesh, material, dx * along + dy * across, dy * along - dx * across, 0.1).rotation.z = turn;
+        blades.add(mesh, material, dx * along + dy * across, dy * along - dx * across, 0.08).rotation.z = turn;
       };
-      place(blades.box(0.14, 3.7, 0.1), timber, 1.65);
+      place(blades.box(0.14, ARM_REACH - 0.2, 0.1), timber, (ARM_REACH + 0.2) / 2);
       // La claie : sa toile, et ses traverses, sur un côté du bras.
-      place(blades.box(0.62, 2.2, 0.05), cloth, 1.95, 0.4);
-      for (const rung of [1.0, 1.7, 2.4]) place(blades.box(0.7, 0.07, 0.08), wood, rung, 0.4);
+      place(blades.box(0.62, 1.9, 0.04), cloth, 1.95, 0.4);
+      for (const rung of [1.15, 1.9, 2.65]) place(blades.box(0.7, 0.07, 0.07), wood, rung, 0.4);
     }
     blades.merge(shadows, sails, ghost);
     return { root, sails };

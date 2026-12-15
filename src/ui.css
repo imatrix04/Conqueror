@@ -34,29 +34,36 @@ body:has(#build:not([hidden])) #help { display: none; }
             font: 600 13px system-ui, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
 
 /* ---- Barre de construction */
-#build { position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); width: max-content;
-         max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px 12px; color: var(--ink);
-         background: var(--panel); border: 2px solid var(--edge); border-radius: 16px;
-         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 10px; }
-#build header { display: flex; align-items: center; gap: 14px; font-size: 13px; }
-#build header strong { font: 700 17px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
-#build-wood { padding: 2px 10px; border-radius: 99px; background: rgba(217, 176, 120, 0.2); font-weight: 700; }
-#build header small { margin-left: auto; opacity: 0.7; }
-#build .tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-#build button { position: relative; width: 126px; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 10px 6px 8px; color: inherit; font: inherit; background: rgba(255, 255, 255, 0.07);
-  border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 12px; cursor: pointer; transition: translate 0.12s, background 0.12s; }
-#build button:hover { translate: 0 -3px; background: rgba(255, 255, 255, 0.14); }
-#build button.active { background: rgba(255, 217, 138, 0.2); border-color: var(--gold);
-                       box-shadow: 0 0 14px rgba(255, 217, 138, 0.35); }
-#build button kbd { position: absolute; top: 6px; left: 6px; opacity: 0.75; }
-#build button svg { width: 46px; height: 46px; }
-#build button b { font-size: 14px; }
-#build button span { font-size: 11px; opacity: 0.75; }
-#build button.poor svg { filter: grayscale(1); opacity: 0.55; }
-#build button.poor span { color: #ff9d8c; opacity: 1; font-weight: 700; }
-#build-hint { margin: 0; max-width: 540px; align-self: center; text-align: center; font-size: 13px; line-height: 1.4;
-              min-height: 1.4em; }
+#build { position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); width: min(760px, calc(100vw - 24px));
+         box-sizing: border-box; padding: 0 0 12px; color: var(--ink); overflow: hidden;
+         background: linear-gradient(180deg, rgba(48, 38, 29, 0.95), rgba(28, 22, 18, 0.95)); border: 2px solid var(--edge);
+         border-radius: 18px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+         display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(4px); }
+#build header { display: flex; align-items: center; gap: 14px; padding: 10px 16px 0; font-size: 13px; }
+#build header strong { font: 700 18px 'Palatino Linotype', Georgia, serif; color: var(--gold); letter-spacing: 0.03em; }
+#build-wood { padding: 3px 12px; border-radius: 99px; background: rgba(217, 176, 120, 0.2); border: 1px solid rgba(217, 176, 120, 0.4); font-weight: 700; }
+#build header small { margin-left: auto; opacity: 0.65; }
+#build .tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 2px solid rgba(138, 106, 69, 0.55); }
+#build .tabs button { display: flex; align-items: center; gap: 7px; padding: 8px 14px 7px; color: inherit; font: 600 13px system-ui, sans-serif;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid transparent; border-bottom: none; border-radius: 10px 10px 0 0;
+  margin-bottom: -2px; cursor: pointer; opacity: 0.75; transition: background 0.12s, opacity 0.12s; }
+#build .tabs button i { font-style: normal; font-size: 16px; }
+#build .tabs button:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
+#build .tabs button.active { opacity: 1; color: var(--gold); background: rgba(255, 217, 138, 0.16);
+                             border-color: var(--edge); border-bottom: 2px solid #3a2e23; }
+#build .tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding: 4px 14px 0; min-height: 124px; align-content: center; }
+#build .tools button { position: relative; width: 132px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 12px 6px 10px; color: inherit; font: inherit; background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 14px; cursor: pointer; transition: translate 0.12s, background 0.12s, box-shadow 0.12s; }
+#build .tools button:hover { translate: 0 -3px; background: rgba(255, 255, 255, 0.16); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35); }
+#build .tools button.active { background: rgba(255, 217, 138, 0.22); border-color: var(--gold); box-shadow: 0 0 16px rgba(255, 217, 138, 0.4); }
+#build .tools button svg { width: 52px; height: 52px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.4)); }
+#build .tools button b { font-size: 14px; }
+#build .tools button span { padding: 1px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; background: rgba(0, 0, 0, 0.3); color: #f3dca8; }
+#build .tools button.poor svg { filter: grayscale(1); opacity: 0.55; }
+#build .tools button.poor span { background: rgba(255, 120, 100, 0.25); color: #ff9d8c; }
+#build-hint { margin: 0; max-width: 600px; align-self: center; text-align: center; font-size: 13px; line-height: 1.4;
+              min-height: 1.4em; padding: 0 16px; opacity: 0.9; }
 #build-hint.warn { color: #ff9d8c; font-weight: 600; }
 
 /* ---- Menu */
@@ -84,7 +91,7 @@ body:has(#build:not([hidden])) #help { display: none; }
 .panel button.secondary { background: #9a7147; border-bottom-color: #664829; }
 .panel button:hover { filter: brightness(1.1); }
 .panel button:active { translate: 0 2px; border-bottom-width: 2px; }
-.panel button:focus-visible, #build button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.panel button:focus-visible, #build .tools button:focus-visible, #build .tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .panel button:disabled { opacity: 0.5; cursor: wait; }
 .separator { display: flex; align-items: center; gap: 10px; font-size: 12px; opacity: 0.7; }
 .separator::before, .separator::after { content: ''; flex: 1; border-top: 1px solid currentColor; opacity: 0.4; }

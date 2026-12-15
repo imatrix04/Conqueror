@@ -1,6 +1,7 @@
 // Ce que les joueurs construisent, et les règles communes à toutes les constructions.
 import { MAP_SIZE } from './core';
 import type { Job } from './jobs';
+import type { PlantKind } from './plants';
 import type { ReliefKind } from './relief';
 import type { Needs } from './needs';
 import type { Crop } from './farming';
@@ -15,7 +16,7 @@ export const BUILD_RANGE = 14;
 const SNAP = 1.2;
 const FENCE_HALF_WIDTH = 0.15;
 
-export type Kind = 'road' | 'fence' | 'storage' | 'townhall' | 'field' | 'house' | 'lamp' | 'mill' | 'pasture' | 'sawmill' | 'quarry' | ReliefKind;
+export type Kind = 'road' | 'fence' | 'storage' | 'townhall' | 'field' | 'house' | 'lamp' | 'mill' | 'pasture' | 'sawmill' | 'quarry' | ReliefKind | PlantKind;
 
 export interface Construction extends Road {
   kind: Kind;

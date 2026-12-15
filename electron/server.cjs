@@ -14,7 +14,10 @@ const MAX_NAME = 16;
 const MAX_CONSTRUCTIONS = 1500;
 /** Doit suivre BUILD_RANGE (src/game/constructions.ts), avec une marge pour le décalage réseau. */
 const REACH = 14 + 3;
-const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house', 'lamp', 'mill', 'pasture', 'sawmill', 'quarry', 'raise', 'lower', 'level'];
+/** Doivent suivre src/game/plants.ts. */
+const PLANT_KINDS = ['hydrangea', 'fern', 'lavender', 'sunflower', 'rose'];
+const PLANT_COST = 1;
+const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house', 'lamp', 'mill', 'pasture', 'sawmill', 'quarry', 'raise', 'lower', 'level', ...PLANT_KINDS];
 const HOUSE_COST = 8;
 const LAMP_COST = 1;
 const MILL_COST = 12;
@@ -413,7 +416,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const { kind, points } = message;
       if (constructions.size >= MAX_CONSTRUCTIONS || !KINDS.includes(kind) || !validRoad(points)) return;
       // Un lampadaire n'a que son pied et son point d'appui.
-      if ((kind === 'lamp' || kind === 'raise' || kind === 'lower' || kind === 'level') && points.length !== 2) return;
+      if ((kind === 'lamp' || PLANT_KINDS.includes(kind) || kind === 'raise' || kind === 'lower' || kind === 'level') && points.length !== 2) return;
       if (!points.every((point) => reaches(player, point))) return;
       // Un hôtel de ville par joueur ; le reste sur son terrain ou celui du partenaire.
       const halls = [...constructions.values()].filter((c) => c.kind === 'townhall');
@@ -425,9 +428,9 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
         const ours = halls.filter((h) => allies(player.id, h.owner));
         if (!points.every((point) => ours.some((h) => near(h, point, TERRITORY_RADIUS + 0.5)))) return;
       }
-      if (kind === 'fence' || kind === 'storage' || kind === 'house' || kind === 'lamp' || kind === 'mill' || kind === 'pasture' || kind === 'sawmill' || kind === 'quarry') {
+      if (kind === 'fence' || kind === 'storage' || kind === 'house' || kind === 'lamp' || kind === 'mill' || kind === 'pasture' || kind === 'sawmill' || kind === 'quarry' || PLANT_KINDS.includes(kind)) {
         // Payée avec le bois porté, puis avec les entrepôts.
-        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : kind === 'lamp' ? LAMP_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : kind === 'sawmill' ? SAWMILL_COST : kind === 'quarry' ? QUARRY_COST : STORAGE_COST;
+        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : kind === 'lamp' ? LAMP_COST : PLANT_KINDS.includes(kind) ? PLANT_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : kind === 'sawmill' ? SAWMILL_COST : kind === 'quarry' ? QUARRY_COST : STORAGE_COST;
         const load = carried.get(player.id) ?? 0;
         if (cost > countOf(player.id, 'wood') + load) return;
         const stocks = [...withdraw(player.id, 'wood', Math.max(0, cost - load))];

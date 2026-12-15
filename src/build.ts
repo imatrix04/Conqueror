@@ -8,6 +8,7 @@ import { makeRoadPath, roadAt, type RoadPoint } from './game/roads';
 import { snapToRoad } from './game/snap';
 import { fenceCost, HOUSE_COST, LAMP_COST, MILL_COST, PASTURE_COST, QUARRY_COST, SAWMILL_COST, STORAGE_COST } from './game/economy';
 import { lampObstacle, lampPoints } from './game/lamps';
+import { isPlant, plantObstacle, plantPoints, PLANT_COST, type PlantKind } from './game/plants';
 import { isRelief, reliefObstacle, reliefPoints, RELIEF_RADIUS } from './game/relief';
 import type { River } from './game/rivers';
 import { totalOf } from './game/stock';
@@ -24,6 +25,7 @@ import type { StorageLayer } from './render/storage';
 import type { FieldLayer } from './render/fields';
 import type { HouseLayer } from './render/house';
 import type { LampLayer } from './render/lamps';
+import type { PlantLayer } from './render/plants';
 import type { MillLayer } from './render/mill';
 import type { PastureLayer } from './render/pasture';
 import type { SawmillLayer } from './render/sawmill';
@@ -46,6 +48,7 @@ interface BuildOptions {
   fieldLayer: FieldLayer;
   houseLayer: HouseLayer;
   lampLayer: LampLayer;
+  plantLayer: PlantLayer;
   millLayer: MillLayer;
   pastureLayer: PastureLayer;
   sawmillLayer: SawmillLayer;
@@ -100,13 +103,18 @@ const HINTS: Record<Tool, string> = {
   lower: 'Clique pour creuser le sol (fossé, cuvette). Clique plusieurs fois au même endroit pour creuser plus bas. Dans ton village uniquement.',
   level: 'Clique pour aplanir le sol à la hauteur du point visé. Dans ton village uniquement.',
   field: 'Clique pour labourer un champ (R pour le tourner, Maj pour ignorer les routes). Puis ferme ce menu et clique dessus pour semer.',
-  erase: 'Clique sur une route, une clôture, un lampadaire, un coup de pelle (le plus récent sous le clic), un champ en friche ou un entrepôt vide pour le supprimer.',
+  hydrangea: `Clique pour planter un hortensia (${PLANT_COST} bois) : de grosses boules de fleurs bleues et roses.`,
+  fern: `Clique pour planter une fougère (${PLANT_COST} bois) : un feuillage vert qui retombe en arc.`,
+  lavender: `Clique pour planter de la lavande (${PLANT_COST} bois) : des épis violets, en touffe.`,
+  sunflower: `Clique pour planter un tournesol (${PLANT_COST} bois) : une grande fleur jaune.`,
+  rose: `Clique pour planter un rosier (${PLANT_COST} bois) : un buisson parsemé de roses rouges.`,
+  erase: 'Clique sur une route, une clôture, un lampadaire, une plante, un coup de pelle (le plus récent sous le clic), un champ en friche ou un entrepôt vide pour le supprimer.',
   move: 'Clique sur un bâtiment, un champ ou une clôture pour le prendre.',
 };
 
 export function createBuildMode(options: BuildOptions): BuildMode {
   const { scene, camera, canvas, terrain, rivers, roadLayer, fenceLayer, storageLayer, range } = options;
-  const { houseLayer, lampLayer, millLayer, pastureLayer, sawmillLayer, quarryLayer, quarryRings, quarryPreview, forestRings, forestPreview } = options;
+  const { houseLayer, lampLayer, plantLayer, millLayer, pastureLayer, sawmillLayer, quarryLayer, quarryRings, quarryPreview, forestRings, forestPreview } = options;
   const { townHallLayer, fieldLayer, territory, allyTerritory, builder, reliefPreview } = options;
   const digging = () => tool === 'raise' || tool === 'lower' || tool === 'level';
   const hall = () => townHallOf(constructions(), builder().me);
@@ -121,7 +129,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   const hint = document.querySelector<HTMLElement>('#build-hint')!;
   const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button[data-tool]')];
   const woodLabel = document.querySelector<HTMLElement>('#build-wood')!;
-  const prices: Partial<Record<Tool, number>> = { fence: 1, storage: STORAGE_COST, house: HOUSE_COST, lamp: LAMP_COST, mill: MILL_COST, pasture: PASTURE_COST, sawmill: SAWMILL_COST, quarry: QUARRY_COST };
+  const prices: Partial<Record<Tool, number>> = { fence: 1, storage: STORAGE_COST, house: HOUSE_COST, lamp: LAMP_COST, hydrangea: PLANT_COST, fern: PLANT_COST, lavender: PLANT_COST, sunflower: PLANT_COST, rose: PLANT_COST, mill: MILL_COST, pasture: PASTURE_COST, sawmill: SAWMILL_COST, quarry: QUARRY_COST };
   let tool: Tool = 'road';
   let stroke: RoadPoint[] | null = null;
   /** La construction en cours de déplacement, et ses rotations. */
@@ -138,6 +146,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     fieldLayer.preview(null);
     houseLayer.preview(null);
     lampLayer.preview(null);
+    plantLayer.preview(null);
     millLayer.preview(null);
     pastureLayer.preview(null);
     sawmillLayer.preview(null);
@@ -146,11 +155,29 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     forestPreview.show(null);
     reliefPreview.show(null);
   };
+  const tabs = [...menu.querySelectorAll<HTMLButtonElement>('button[data-tab]')];
+  const panels = [...menu.querySelectorAll<HTMLElement>('[data-panel]')];
+  const showTab = (name: string) => {
+    for (const tab of tabs) {
+      tab.classList.toggle('active', tab.dataset.tab === name);
+      tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+    }
+    for (const panel of panels) panel.hidden = panel.dataset.panel !== name;
+  };
+  for (const tab of tabs) {
+    tab.onclick = () => {
+      showTab(tab.dataset.tab!);
+      tab.blur();
+    };
+  }
   const select = (next: Tool) => {
     tool = next;
     cancel();
     hint.textContent = HINTS[tool];
     for (const button of buttons) button.classList.toggle('active', button.dataset.tool === tool);
+    // L'onglet de l'outil choisi s'ouvre.
+    const own = buttons.find((button) => button.dataset.tool === tool)?.closest<HTMLElement>('[data-panel]')?.dataset.panel;
+    if (own) showTab(own);
   };
   const toggle = (open: boolean) => {
     menu.hidden = !open;
@@ -168,15 +195,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.target instanceof HTMLInputElement) return;
     if (event.code === 'KeyB') toggle(menu.hidden === true);
-    else if (event.code === 'KeyC' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'sawmill')?.click();
-    else if (event.code === 'KeyK' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'quarry')?.click();
-    else if (event.code === 'KeyP' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'pasture')?.click();
-    else if (event.code === 'KeyU' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'raise')?.click();
-    else if (event.code === 'KeyJ' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'lower')?.click();
-    else if (event.code === 'KeyL' && !menu.hidden) buttons.find((button) => button.dataset.tool === 'level')?.click();
     else if (event.code === 'Escape') toggle(false);
-    // Les touches 1, 2, 3… choisissent l'outil.
-    else if (!menu.hidden && /^(Digit|Numpad)[0-9]$/.test(event.code)) buttons[(Number(event.code.slice(-1)) + 9) % 10]?.click();
   });
 
   let quarter = 0;
@@ -208,6 +227,21 @@ export function createBuildMode(options: BuildOptions): BuildMode {
         ? `Pas assez de bois : il en faut ${cost}, tu en as ${options.wood()}.`
         : HINTS[kind];
     return { kind, points, problem: problem ?? (missing ? 'pas assez de bois' : null) } as const;
+  };
+  /** Montre où irait la plante, et dit ce qui gêne. */
+  const aimPlant = (kind: PlantKind, point: RoadPoint) => {
+    const points = plantPoints(point);
+    const missing = options.wood() < PLANT_COST;
+    const problem =
+      territoryProblem(kind, [points[0]], constructions(), builder()) ??
+      (!inRange(player(), points[0]) ? 'trop loin du personnage' : plantObstacle(points[0], options.trees(), rivers, constructions()));
+    plantLayer.preview(kind, points[0], missing || problem !== null);
+    hint.textContent = problem
+      ? `Impossible ici : ${problem}.`
+      : missing
+        ? `Pas assez de bois : il en faut ${PLANT_COST}, tu en as ${options.wood()}.`
+        : `${HINTS[kind]}`;
+    return { points, problem: problem ?? (missing ? 'pas assez de bois' : null) } as const;
   };
   /** Montre où irait le lampadaire, et dit ce qui gêne. */
   const aimLamp = (point: RoadPoint) => {
@@ -331,6 +365,13 @@ export function createBuildMode(options: BuildOptions): BuildMode {
       hint.textContent = 'Trop loin : rapproche ton personnage (cercle en pointillés).';
       return;
     }
+    if (isPlant(tool)) {
+      const { points, problem } = aimPlant(tool, point);
+      if (problem) return;
+      cancel();
+      build(tool, points);
+      return;
+    }
     if (tool === 'lamp') {
       const { points, problem } = aimLamp(point);
       if (problem) return;
@@ -390,7 +431,7 @@ export function createBuildMode(options: BuildOptions): BuildMode {
         erase(dug.id);
         return;
       }
-      const lamp = own.find((c) => c.kind === 'lamp' && Math.hypot(c.points[0][0] - clicked[0], c.points[0][1] - clicked[1]) < 0.7);
+      const lamp = own.find((c) => (c.kind === 'lamp' || isPlant(c.kind)) && Math.hypot(c.points[0][0] - clicked[0], c.points[0][1] - clicked[1]) < 0.7);
       if (lamp) {
         erase(lamp.id);
         return;
@@ -427,6 +468,11 @@ export function createBuildMode(options: BuildOptions): BuildMode {
     if (!menu.hidden && digging()) {
       hovered = groundAt(event);
       if (hovered) aimDig(hovered);
+      return;
+    }
+    if (!menu.hidden && isPlant(tool)) {
+      hovered = groundAt(event);
+      if (hovered) aimPlant(tool, hovered);
       return;
     }
     if (!menu.hidden && tool === 'lamp') {

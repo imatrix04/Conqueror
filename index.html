@@ -44,103 +44,130 @@
       <header>
         <strong>Construction</strong>
         <span id="build-wood"></span>
-        <small><kbd>B</kbd> ou <kbd>Échap</kbd> pour fermer</small>
+        <small>Fermer : <kbd>B</kbd> ou <kbd>Échap</kbd></small>
       </header>
-      <div class="tools">
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="village"><i aria-hidden="true">🏘</i>Village</button>
+        <button type="button" role="tab" data-tab="decor"><i aria-hidden="true">🌸</i>Décor</button>
+        <button type="button" role="tab" data-tab="farm"><i aria-hidden="true">🌾</i>Agriculture</button>
+        <button type="button" role="tab" data-tab="industry"><i aria-hidden="true">⚒</i>Industrie</button>
+        <button type="button" role="tab" data-tab="land"><i aria-hidden="true">⛰</i>Terrain</button>
+        <button type="button" role="tab" data-tab="tools"><i aria-hidden="true">🔧</i>Outils</button>
+      </nav>
+      <div class="tools" role="tabpanel" data-panel="village" hidden>
         <button type="button" data-tool="townhall">
-          <kbd>1</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#7a5232" d="M9 25h30v17H9z"/><path stroke="#4a2f1c" stroke-width="2" d="M9 30h30M9 36h30"/><path fill="#2a1c12" d="M20 42V31h8v11z"/><path fill="#c9a74f" d="M2 28L15 9h18l13 19-4 2-3-2-4 3-4-3-4 3-3-3-4 3-4-3-4 3-4-3-3 2z"/><path stroke="#4a2f1c" stroke-width="2.5" stroke-linecap="round" d="M13 5l6 8M19 5l-6 8M29 5l6 8M35 5l-6 8"/></svg>
           <b>Hôtel de ville</b>
           <span>Un par ville</span>
         </button>
+        <button type="button" data-tool="house">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#dccba5" d="M10 25h28v17H10z"/><path fill="#b8923f" d="M4 27L24 8l20 19-4 3-16-15L8 30z"/><path fill="#8f8a80" d="M32 9h6v11l-6-6z"/><path fill="#5e3d25" d="M15 31h8v11h-8zM28 30h7v7h-7z"/></svg>
+          <b>Maison</b>
+          <span>8 bois</span>
+        </button>
+        <button type="button" data-tool="storage">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#b39366" d="M9 22h30v20H9z"/><path fill="#5e3d25" d="M9 22h4v20H9zM35 22h4v20h-4z"/><path fill="#c4583e" d="M3 23L24 7l21 16-3 4-18-13L6 27z"/><g fill="#d9b078" stroke="#7a5232" stroke-width="2"><circle cx="19" cy="37" r="4"/><circle cx="29" cy="37" r="4"/><circle cx="24" cy="29" r="4"/></g></svg>
+          <b>Entrepôt</b>
+          <span>6 bois</span>
+        </button>
+      </div>
+      <div class="tools" role="tabpanel" data-panel="decor" hidden>
         <button type="button" data-tool="road">
-          <kbd>2</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6fa843" d="M4 8h40v32H4z"/><path fill="#b08857" d="M17 40c-4-12 18-18 10-32h9c9 15-12 20-7 32z"/><path stroke="#e8d3a8" stroke-width="2" stroke-dasharray="4 4" fill="none" d="M23 38c-3-12 16-19 9-28"/></svg>
           <b>Route</b>
           <span>Gratuit</span>
         </button>
         <button type="button" data-tool="fence">
-          <kbd>3</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#c08a52" d="M5 18h38v5H5zM5 29h38v5H5z"/><path fill="#8a5d36" d="M8 13l3-4 3 4v28H8zM21 13l3-4 3 4v28h-6zM34 13l3-4 3 4v28h-6z"/></svg>
           <b>Clôture</b>
           <span>1 bois / 2 travées</span>
         </button>
-        <button type="button" data-tool="storage">
-          <kbd>4</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#b39366" d="M9 22h30v20H9z"/><path fill="#5e3d25" d="M9 22h4v20H9zM35 22h4v20h-4z"/><path fill="#c4583e" d="M3 23L24 7l21 16-3 4-18-13L6 27z"/><g fill="#d9b078" stroke="#7a5232" stroke-width="2"><circle cx="19" cy="37" r="4"/><circle cx="29" cy="37" r="4"/><circle cx="24" cy="29" r="4"/></g></svg>
-          <b>Entrepôt</b>
-          <span>6 bois</span>
-        </button>
-        <button type="button" data-tool="field">
-          <kbd>5</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6d4a2c" d="M4 26h40v16H4z"/><path stroke="#8a623a" stroke-width="3" d="M4 30h40M4 37h40"/><path stroke="#dcae3c" stroke-width="2.5" fill="none" d="M11 30V12M24 30V9M37 30V12"/><path fill="#f0cb5a" d="M8 8h6v9H8zM21 5h6v9h-6zM34 8h6v9h-6z"/></svg>
-          <b>Champ</b>
-          <span>Gratuit</span>
-        </button>
-        <button type="button" data-tool="house">
-          <kbd>6</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#dccba5" d="M10 25h28v17H10z"/><path fill="#b8923f" d="M4 27L24 8l20 19-4 3-16-15L8 30z"/><path fill="#8f8a80" d="M32 9h6v11l-6-6z"/><path fill="#5e3d25" d="M15 31h8v11h-8zM28 30h7v7h-7z"/></svg>
-          <b>Maison</b>
-          <span>8 bois</span>
-        </button>
-        <button type="button" data-tool="mill">
-          <kbd>7</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#d9cdb0" d="M15 44l4-24h10l4 24z"/><path fill="#8f3f2e" d="M24 6l8 14H16z"/><path fill="#5e3d25" d="M21 44v-9h6v9z"/><path stroke="#8a5d36" stroke-width="3" stroke-linecap="round" d="M24 20L8 4M24 20l16 16M24 20l16-16M24 20L8 36"/><path fill="#eadfc2" d="M7 2l6 2-3 5zM41 39l-6-2 3-5z"/><circle cx="24" cy="20" r="3" fill="#5e3d25"/></svg>
-          <b>Moulin</b>
-          <span>12 bois</span>
-        </button>
         <button type="button" data-tool="lamp">
-          <kbd>8</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#ffd98a" opacity=".35" d="M24 6c11 0 20 6 20 14S35 34 24 34 4 28 4 20 13 6 24 6z"/><path fill="#8a5d36" d="M22 14h4v28h-4z"/><path fill="#5e3d25" d="M16 42h16v4H16zM14 12h20v3H14z"/><path fill="#f4c56a" stroke="#3d3a38" stroke-width="2" d="M18 15h12v9H18z"/><path fill="#3d3a38" d="M16 15l8-6 8 6z"/></svg>
           <b>Lampadaire</b>
           <span>1 bois</span>
         </button>
-        <button type="button" data-tool="move">
-          <kbd>9</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#ffd98a" d="M24 4l8 9h-5v8h8v-5l9 8-9 8v-5h-8v8h5l-8 9-8-9h5v-8h-8v5l-9-8 9-8v5h8v-8h-5z"/></svg>
-          <b>Déplacer</b>
-          <span>Gratuit</span>
+        <button type="button" data-tool="hydrangea">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="24" cy="36" rx="17" ry="8" fill="#4f8a3a"/><circle cx="24" cy="22" r="9" fill="#6f8fe0"/><circle cx="14" cy="28" r="7" fill="#e08fc0"/><circle cx="34" cy="28" r="7" fill="#6f8fe0"/><circle cx="24" cy="31" r="6" fill="#e08fc0"/></svg>
+          <b>Hortensia</b>
+          <span>1 bois</span>
         </button>
-        <button type="button" data-tool="erase">
-          <kbd>0</kbd>
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#e8675a" d="M28 8l13 13-17 17H14l-7-7z"/><path fill="#f4f1e4" d="M7 31l9-9 13 13-3 3H14z"/><path stroke="#f4f1e4" stroke-width="3" stroke-linecap="round" d="M27 41h15"/></svg>
-          <b>Effacer</b>
+        <button type="button" data-tool="fern">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-width="5"><path stroke="#3a6b2c" d="M24 42C24 28 22 16 14 8"/><path stroke="#4f8a3a" d="M24 42C24 28 26 16 34 8"/><path stroke="#7bb552" d="M24 42C22 32 10 28 4 20"/><path stroke="#7bb552" d="M24 42C26 32 38 28 44 20"/><path stroke="#4f8a3a" d="M24 42V10"/></g></svg>
+          <b>Fougère</b>
+          <span>1 bois</span>
+        </button>
+        <button type="button" data-tool="lavender">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><g stroke="#5a8f3c" stroke-width="2" stroke-linecap="round"><path d="M24 44V20M16 44L13 16M32 44l3-28M9 44l-1-20M39 44l1-20"/></g><g fill="#8a6bc9"><rect x="21" y="6" width="6" height="16" rx="3"/><rect x="10" y="4" width="6" height="14" rx="3"/><rect x="32" y="4" width="6" height="14" rx="3"/><rect x="5" y="14" width="5" height="12" rx="2.5"/><rect x="38" y="14" width="5" height="12" rx="2.5"/></g></svg>
+          <b>Lavande</b>
+          <span>1 bois</span>
+        </button>
+        <button type="button" data-tool="sunflower">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path stroke="#5a8f3c" stroke-width="4" d="M24 44V22"/><path fill="#4f8a3a" d="M24 36c-8 0-12-4-13-8 7 0 12 3 13 8zM24 32c7 0 11-3 12-7-6 0-11 2-12 7z"/><g fill="#f2c632"><circle cx="24" cy="9" r="5"/><circle cx="24" cy="25" r="5"/><circle cx="16" cy="17" r="5"/><circle cx="32" cy="17" r="5"/><circle cx="18" cy="11" r="5"/><circle cx="30" cy="11" r="5"/><circle cx="18" cy="23" r="5"/><circle cx="30" cy="23" r="5"/></g><circle cx="24" cy="17" r="7" fill="#5a3b1f"/></svg>
+          <b>Tournesol</b>
+          <span>1 bois</span>
+        </button>
+        <button type="button" data-tool="rose">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="24" cy="30" rx="19" ry="13" fill="#3a6b2c"/><ellipse cx="29" cy="26" rx="10" ry="8" fill="#4f8a3a"/><g fill="#cf2f45"><circle cx="15" cy="24" r="5"/><circle cx="30" cy="16" r="5.5"/><circle cx="35" cy="30" r="4.5"/><circle cx="22" cy="35" r="4.5"/></g><g fill="#e08fc0"><circle cx="15" cy="24" r="2"/><circle cx="30" cy="16" r="2.2"/><circle cx="35" cy="30" r="1.8"/><circle cx="22" cy="35" r="1.8"/></g></svg>
+          <b>Rosier</b>
+          <span>1 bois</span>
+        </button>
+      </div>
+      <div class="tools" role="tabpanel" data-panel="farm" hidden>
+        <button type="button" data-tool="field">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6d4a2c" d="M4 26h40v16H4z"/><path stroke="#8a623a" stroke-width="3" d="M4 30h40M4 37h40"/><path stroke="#dcae3c" stroke-width="2.5" fill="none" d="M11 30V12M24 30V9M37 30V12"/><path fill="#f0cb5a" d="M8 8h6v9H8zM21 5h6v9h-6zM34 8h6v9h-6z"/></svg>
+          <b>Champ</b>
           <span>Gratuit</span>
         </button>
         <button type="button" data-tool="pasture">
-          <kbd>P</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 20h42v22H3z"/><path fill="#a2764a" d="M3 26h42v3H3zM3 35h42v3H3z"/><path fill="#6e4a2c" d="M6 18h4v24H6zM22 18h4v24h-4zM38 18h4v24h-4z"/><g fill="#f1ecde"><ellipse cx="15" cy="30" rx="7" ry="5"/><circle cx="9" cy="28" r="3.5" fill="#3b3532"/></g></svg>
           <b>Pré</b>
           <span>5 bois</span>
         </button>
+        <button type="button" data-tool="mill">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#d9cdb0" d="M15 44l4-24h10l4 24z"/><path fill="#8f3f2e" d="M24 6l8 14H16z"/><path fill="#5e3d25" d="M21 44v-9h6v9z"/><path stroke="#8a5d36" stroke-width="3" stroke-linecap="round" d="M24 20L8 4M24 20l16 16M24 20l16-16M24 20L8 36"/><path fill="#eadfc2" d="M7 2l6 2-3 5zM41 39l-6-2 3-5z"/><circle cx="24" cy="20" r="3" fill="#5e3d25"/></svg>
+          <b>Moulin</b>
+          <span>12 bois</span>
+        </button>
+      </div>
+      <div class="tools" role="tabpanel" data-panel="industry" hidden>
         <button type="button" data-tool="sawmill">
-          <kbd>C</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6b4a30" d="M3 20L24 8l21 12v3H3z"/><path fill="#9a6b3f" d="M7 23h34v18H7z"/><path fill="#5e3d25" d="M7 23h3v18H7zM38 23h3v18h-3z"/><circle cx="24" cy="31" r="8" fill="#c3cad2" stroke="#6c737b" stroke-width="2"/><circle cx="24" cy="31" r="2.5" fill="#6c737b"/><path fill="#d9b078" d="M10 37h10v3H10z"/></svg>
           <b>Scierie</b>
           <span>10 bois</span>
         </button>
         <button type="button" data-tool="quarry">
-          <kbd>K</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#7a5a3a" d="M3 20L24 12l21 8v3H3z"/><path fill="#8c8a84" d="M5 23h38v18H5z"/><path fill="#7b7973" d="M5 31h38v4H5z"/><path fill="#b9b5aa" d="M9 33h12v8H9zM23 36h10v5H23z"/><path stroke="#5e3d25" stroke-width="3" stroke-linecap="round" d="M30 18l10 14"/><path stroke="#c3cad2" stroke-width="3" stroke-linecap="round" d="M26 17l8-2"/></svg>
           <b>Carrière</b>
           <span>12 bois</span>
         </button>
+      </div>
+      <div class="tools" role="tabpanel" data-panel="land" hidden>
         <button type="button" data-tool="raise">
-          <kbd>U</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 40c8 0 10-24 21-24s13 24 21 24z"/><path fill="#6d4a2c" d="M3 40h42v4H3z"/><path fill="#ffd98a" d="M24 3l8 9h-5v6h-6v-6h-5z"/></svg>
           <b>Monter</b>
           <span>Gratuit</span>
         </button>
         <button type="button" data-tool="lower">
-          <kbd>J</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#79ad4b" d="M3 22h42v6c-8 0-10 14-21 14S11 28 3 28z"/><path fill="#6d4a2c" d="M3 28c8 0 10 14 21 14s13-14 21-14v16H3z"/><path fill="#ffd98a" d="M24 20l8-9h-5V5h-6v6h-5z" transform="rotate(180 24 12)"/></svg>
           <b>Creuser</b>
           <span>Gratuit</span>
         </button>
         <button type="button" data-tool="level">
-          <kbd>L</kbd>
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#6d4a2c" d="M3 30h42v14H3z"/><path fill="#79ad4b" d="M3 26h42v6H3z"/><path fill="#ffd98a" d="M8 12h32v4H8zM8 19h32v4H8z"/></svg>
           <b>Aplanir</b>
+          <span>Gratuit</span>
+        </button>
+      </div>
+      <div class="tools" role="tabpanel" data-panel="tools" hidden>
+        <button type="button" data-tool="move">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#ffd98a" d="M24 4l8 9h-5v8h8v-5l9 8-9 8v-5h-8v8h5l-8 9-8-9h5v-8h-8v5l-9-8 9-8v5h8v-8h-5z"/></svg>
+          <b>Déplacer</b>
+          <span>Gratuit</span>
+        </button>
+        <button type="button" data-tool="erase">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#e8675a" d="M28 8l13 13-17 17H14l-7-7z"/><path fill="#f4f1e4" d="M7 31l9-9 13 13-3 3H14z"/><path stroke="#f4f1e4" stroke-width="3" stroke-linecap="round" d="M27 41h15"/></svg>
+          <b>Effacer</b>
           <span>Gratuit</span>
         </button>
       </div>

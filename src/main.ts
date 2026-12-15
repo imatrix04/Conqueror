@@ -49,6 +49,8 @@ import { createLogLayer } from './render/logs';
 import { createRangeCircle } from './render/range';
 import { createNameTag, createOthers, vestColor } from './render/others';
 import { createLampLayer } from './render/lamps';
+import { createPlantLayer } from './render/plants';
+import { isPlant } from './game/plants';
 import { createMillLayer } from './render/mill';
 import { createSawmillLayer } from './render/sawmill';
 import { createQuarryLayer } from './render/quarry';
@@ -165,6 +167,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
   let storages: Construction[] = [];
   const townHallLayer = createTownHallLayer(scene, terrain, shadows);
   const lampLayer = createLampLayer(scene, terrain, shadows);
+  const plantLayer = createPlantLayer(scene, terrain, shadows);
   const millLayer = createMillLayer(scene, terrain, shadows);
   const sawmillLayer = createSawmillLayer(scene, terrain, shadows);
   /** Les scieries : la scie tourne tant qu'un bûcheron les tient. */
@@ -572,6 +575,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     showStorages();
     townHallLayer.show(next.filter((c) => c.kind === 'townhall'));
     lampLayer.show(next.filter((c) => c.kind === 'lamp'));
+    plantLayer.show(next.flatMap((c) => (isPlant(c.kind) ? [{ kind: c.kind, points: c.points }] : [])));
     pastureLayer.show(next.filter((c) => c.kind === 'pasture'));
     showMills();
     showSawmills();
@@ -666,6 +670,7 @@ function startGame({ name, seed, connection, invite }: Session): void {
     fieldLayer,
     houseLayer,
     lampLayer,
+    plantLayer,
     millLayer,
     sawmillLayer,
     quarryLayer,
