@@ -2,13 +2,14 @@
 import type { Construction } from './constructions';
 import type { RoadPoint } from './roads';
 
-export type Job = 'idle' | 'farmer' | 'lumberjack' | 'storekeeper';
+export type Job = 'idle' | 'farmer' | 'lumberjack' | 'storekeeper' | 'miller';
 
 export const JOB_NAMES: Record<Job, string> = {
   idle: 'Sans métier',
   farmer: 'Fermier',
   lumberjack: 'Bûcheron',
   storekeeper: 'Magasinier',
+  miller: 'Meunier',
 };
 
 export const WORKER_SPEED = 2.2;
@@ -23,11 +24,26 @@ const GIVE_UP = 45;
  * partagent ce village. Le serveur fait le même calcul.
  */
 export function isKept(storage: number, constructions: readonly Construction[], allied: (owner?: number) => boolean): boolean {
+  return isStaffed(storage, 'storage', 'storekeeper', constructions, allied);
+}
+
+/** Un moulin tourne s'il y a assez de meuniers : ils prennent les moulins dans l'ordre de leur construction. */
+export function isRunning(mill: number, constructions: readonly Construction[], allied: (owner?: number) => boolean): boolean {
+  return isStaffed(mill, 'mill', 'miller', constructions, allied);
+}
+
+function isStaffed(
+  id: number,
+  kind: 'storage' | 'mill',
+  job: Job,
+  constructions: readonly Construction[],
+  allied: (owner?: number) => boolean,
+): boolean {
   const ours = constructions.filter((c) => allied(c.owner));
-  const storages = ours.filter((c) => c.kind === 'storage').map((c) => c.id).sort((a, b) => a - b);
-  const keepers = ours.flatMap((c) => (c.kind === 'house' ? (c.jobs ?? []) : [])).filter((job) => job === 'storekeeper').length;
-  const rank = storages.indexOf(storage);
-  return rank >= 0 && rank < keepers;
+  const buildings = ours.filter((c) => c.kind === kind).map((c) => c.id).sort((a, b) => a - b);
+  const workers = ours.flatMap((c) => (c.kind === 'house' ? (c.jobs ?? []) : [])).filter((j) => j === job).length;
+  const rank = buildings.indexOf(id);
+  return rank >= 0 && rank < workers;
 }
 
 export interface Task {

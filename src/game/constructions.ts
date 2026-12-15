@@ -14,7 +14,7 @@ export const BUILD_RANGE = 14;
 const SNAP = 1.2;
 const FENCE_HALF_WIDTH = 0.15;
 
-export type Kind = 'road' | 'fence' | 'storage' | 'townhall' | 'field' | 'house';
+export type Kind = 'road' | 'fence' | 'storage' | 'townhall' | 'field' | 'house' | 'lamp' | 'mill' | 'pasture';
 
 export interface Construction extends Road {
   kind: Kind;

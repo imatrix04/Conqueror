@@ -2,11 +2,11 @@
 // Le serveur refait les mêmes calculs : voir electron/server.cjs.
 import type { Crop } from './farming';
 
-export type Item = 'wood' | Crop;
+export type Item = 'wood' | Crop | 'flour' | 'wool';
 
-export const ITEMS: readonly Item[] = ['wood', 'wheat', 'potato'];
+export const ITEMS: readonly Item[] = ['wood', 'wheat', 'potato', 'flour', 'wool'];
 
-export const ITEM_NAMES: Record<Item, string> = { wood: 'Bois', wheat: 'Blé', potato: 'Patates' };
+export const ITEM_NAMES: Record<Item, string> = { wood: 'Bois', wheat: 'Blé', potato: 'Patates', flour: 'Farine', wool: 'Laine' };
 
 /** Quantité de chaque objet. */
 export type Stock = Record<Item, number>;
@@ -16,9 +16,9 @@ export const STORAGE_CAPACITY = 50;
 export const KEPT_CAPACITY = 100;
 
 /** Répartition de départ de la place d'un entrepôt sans magasinier (le total fait sa capacité). */
-export const DEFAULT_LIMITS: Stock = { wood: 20, wheat: 15, potato: 15 };
+export const DEFAULT_LIMITS: Stock = { wood: 18, wheat: 10, potato: 10, flour: 6, wool: 6 };
 
-export const emptyStock = (): Stock => ({ wood: 0, wheat: 0, potato: 0 });
+export const emptyStock = (): Stock => ({ wood: 0, wheat: 0, potato: 0, flour: 0, wool: 0 });
 
 /** Un contenu complet, même si la construction n'en porte qu'une partie. */
 export const stockOf = ({ stock }: { stock?: Partial<Stock> }): Stock => ({ ...emptyStock(), ...stock });

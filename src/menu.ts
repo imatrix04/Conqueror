@@ -1,5 +1,6 @@
 import { connect, type Connection } from './net/client';
 import { DEFAULT_PORT, MAX_NAME } from './net/protocol';
+import { setupSettingsPage } from './settingsPage';
 
 declare global {
   interface Window {
@@ -34,6 +35,7 @@ export function showMenu(): Promise<Session> {
   const solo = element<HTMLButtonElement>('#solo');
   const error = element('#error');
 
+  setupSettingsPage();
   name.maxLength = MAX_NAME;
   name.value = localStorage.getItem('name') ?? '';
   // Page servie par l'hôte : son adresse est déjà connue.

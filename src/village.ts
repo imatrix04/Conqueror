@@ -10,7 +10,7 @@ import { findPath, type Obstacles } from './game/path';
 import { riverDistance, RIVER_HALF_WIDTH } from './game/rivers';
 import type { River } from './game/rivers';
 import { roadAt, ROAD_HALF_WIDTH, type RoadPoint } from './game/roads';
-import { distanceToFootprint, footprint, footprintPoint, isPlot } from './game/storage';
+import { distanceToFootprint, footprint, footprintPoint, isSolid } from './game/storage';
 import { alliedHalls, isAlly, TERRITORY_RADIUS, type Builder } from './game/territory';
 import { TREE_RADIUS, type Tree } from './game/trees';
 
@@ -142,23 +142,23 @@ export function createVillage(options: VillageOptions): Village {
     };
   };
 
-  /** Le magasinier rejoint son entrepôt et y reste. */
-  const keeperTask = (worker: Worker, house: Construction, resident: number): Task | null => {
-    const keepers = houses()
+  /** Un habitant à son poste : il rejoint son bâtiment (le n-ième pour le n-ième) et y reste. */
+  const postTask = (worker: Worker, house: Construction, resident: number, job: Job, kind: 'storage' | 'mill'): Task | null => {
+    const staff = houses()
       .filter((h) => isAlly(builder(), h.owner))
-      .flatMap((h) => (h.jobs ?? []).map((job, i) => (job === 'storekeeper' ? keyOf(h.id, i) : null)))
+      .flatMap((h) => (h.jobs ?? []).map((j, i) => (j === job ? keyOf(h.id, i) : null)))
       .filter((key) => key !== null);
-    const storage = storages()[keepers.indexOf(keyOf(house.id, resident))];
-    if (!storage) return null;
-    const at = front(storage, 0.6, 1.2);
+    const building = constructions().filter((c) => c.kind === kind && isAlly(builder(), c.owner))[staff.indexOf(keyOf(house.id, resident))];
+    if (!building) return null;
+    const at = front(building, 0.6, 1.2);
     if (Math.hypot(at[0] - worker.x, at[1] - worker.z) <= 0.3) return null;
-    return { at, seconds: 1, stillValid: () => storages().some((s) => s.id === storage.id), complete: () => null };
+    return { at, seconds: 1, stillValid: () => constructions().some((c) => c.id === building.id), complete: () => null };
   };
 
   /** Ce que les habitants contournent : arbres, clôtures et bâtiments. L'eau se traverse à contrecœur. */
   const obstaclesNow = (): Obstacles => {
     const all = constructions();
-    const buildings = all.filter((c) => isPlot(c) && c.kind !== 'field').map((c) => footprint(c.points, c.kind));
+    const buildings = all.filter(isSolid).map((c) => footprint(c.points, c.kind));
     const fences = all.filter((c) => c.kind === 'fence');
     const near = trees.filter((_, i) => standing(i));
     return {
@@ -187,7 +187,7 @@ export function createVillage(options: VillageOptions): Village {
       rivers: [...rivers],
       trees: trees.filter((_, i) => standing(i)),
       fences: blocking.filter((c) => c.kind === 'fence'),
-      storages: blocking.filter((c) => isPlot(c) && c.kind !== 'field'),
+      storages: blocking.filter(isSolid),
     };
     const distance = Math.hypot(x - from.x, z - from.z) || 1;
     const step = Math.min(dt, distance / WORKER_SPEED) * (WORKER_SPEED / PLAYER_SPEED);
@@ -302,7 +302,9 @@ export function createVillage(options: VillageOptions): Village {
                 ? lumberjackTask(w, house, resident)
                 : job === 'farmer'
                   ? farmerTask(w, house, resident)
-                  : keeperTask(w, house, resident),
+                  : job === 'miller'
+                    ? postTask(w, house, resident, 'miller', 'mill')
+                    : postTask(w, house, resident, 'storekeeper', 'storage'),
           };
           const next = stepWorker(worker, world, dt);
           const moved = Math.hypot(next.x - worker.x, next.z - worker.z);

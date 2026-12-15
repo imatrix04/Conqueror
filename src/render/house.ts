@@ -14,6 +14,8 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Person } from '../game/people';
 import { flatMaterial } from './lowpoly';
 import { createParts } from './parts';
+import { settings } from '../settings';
+import { simpleBuilding } from './simple';
 import { thatchRoof } from './thatch';
 
 /** Couleurs des habits : une par habitant. */
@@ -80,6 +82,23 @@ export function createHouseLayer(scene: Scene, terrain: Terrain, shadows: Shadow
     const daub = daubs[variant % daubs.length];
     const shutter = paints[(variant >> 1) % paints.length];
     const petal = petals[(variant + 1) % petals.length];
+
+    // Mode patate : une chaumière à une dizaine de pièces.
+    if (settings.simpleBuildings) {
+      simpleBuilding(scene, parts, {
+        width: w * 2,
+        depth: d * 2,
+        wallBottom: 0.35,
+        eave: 2.1,
+        ridge: 4.1,
+        reach: d + 0.45,
+        door: { x: -0.6, width: 0.8, height: 1.4 },
+        window: { x: 0.93, y: 1.42, size: 0.55 },
+        paint: { base: stones[0], wall: daub, roof: straw[0], trim: timber, door: wood, glass: glow },
+      });
+      parts.merge(shadows, root, ghost);
+      return root;
+    }
 
     // Muret de pierres, enfoncé pour ne jamais flotter.
     add(box(w * 2 + 0.1, 0.8, d * 2 + 0.1), stones[0], 0, -0.1, 0);

@@ -136,10 +136,68 @@ describe('serveur de partie', () => {
     kim.connection.send({ type: 'erase', id: storage }); // plein : refusé
 
     const late = await join('Lou');
-    expect(late.connection.welcome.constructions.find((c) => c.id === storage)?.stock).toEqual({ wood: 3, wheat: 0, potato: 0 });
+    expect(late.connection.welcome.constructions.find((c) => c.id === storage)?.stock).toMatchObject({ wood: 3, wheat: 0, potato: 0 });
     expect(kim.received.filter((m) => m.type === 'taken')).toHaveLength(3);
     expect(kim.received.filter((m) => m.type === 'built' && m.construction.kind === 'storage')).toHaveLength(1);
     expect(kim.received).toContainEqual({ type: 'spent', player: id, carried: 3, stocks: [] });
+  });
+
+  it('fait payer 1 bois le lampadaire', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const nia = await join('Nia');
+    const send = nia.connection.send;
+    const lamp = (x: number) => ({ type: 'build' as const, kind: 'lamp' as const, points: [[x, 3], [x, 2]] as [number, number][] });
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    send(lamp(2)); // sans bois : refusé
+    send({ type: 'fell', tree: 0, x: 1, z: 0 });
+    send({ type: 'take', tree: 0, x: 1, z: 0 });
+    send(lamp(2));
+    send({ type: 'build', kind: 'lamp', points: [[2, 3]] }); // un seul point : refusé
+    await until(() => nia.received.some((m) => m.type === 'built' && m.construction.kind === 'lamp'));
+    expect(nia.received.filter((m) => m.type === 'built' && m.construction.kind === 'lamp')).toHaveLength(1);
+    expect(nia.received).toContainEqual({ type: 'spent', player: nia.connection.welcome.id, carried: 2, stocks: [] });
+  });
+
+  it('moud le blé en farine quand un meunier tient le moulin', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0, growthScale: 0.004, arrivalSeconds: 0.05, millSeconds: 0.1 });
+    const ned = await join('Ned');
+    const send = ned.connection.send;
+    let tree = 0;
+    const gather = (trees: number) => {
+      for (let i = 0; i < trees; i++, tree++) {
+        send({ type: 'fell', tree, x: 1, z: 0 });
+        send({ type: 'take', tree, x: 1, z: 0 });
+      }
+    };
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    gather(3);
+    send({ type: 'build', kind: 'storage', points: [[6, 0], [6, -1]] }); // 6 bois
+    send({ type: 'store', id: 2 });
+    gather(3);
+    send({ type: 'build', kind: 'house', points: [[-6, 0], [-6, -1]] }); // 8 bois
+    send({ type: 'store', id: 2 });
+    gather(3);
+    // 12 bois pour le moulin : 9 portés, le reste pris dans l'entrepôt.
+    send({ type: 'build', kind: 'mill', points: [[0, 8], [0, 9]] });
+    send({ type: 'build', kind: 'field', points: [[4, 5], [4, 4]] });
+    await until(() => ned.received.some((m) => m.type === 'built' && m.construction.kind === 'field'));
+    const ids = ned.received.flatMap((m) => (m.type === 'built' ? [[m.construction.kind, m.construction.id] as const] : []));
+    const idOf = (kind: string) => ids.find(([k]) => k === kind)![1];
+
+    send({ type: 'sow', id: idOf('field'), crop: 'wheat' });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    send({ type: 'harvest', id: idOf('field') });
+    await until(() => ned.received.some((m) => m.type === 'harvested'));
+    // Sans meunier, le blé reste intact ; avec un quota de meuniers, il se moud.
+    await until(() => ned.received.filter((m) => m.type === 'arrival').length >= 1);
+    send({ type: 'quota', job: 'miller', count: 1 });
+    await until(() => ned.received.some((m) => m.type === 'stocks' && m.stocks.some(([, stock]) => stock.flour >= 1)));
+    const grains = ned.received.flatMap((m) => (m.type === 'stocks' ? m.stocks.map(([, stock]) => stock) : []));
+    expect(grains[0].wheat).toBeLessThanOrEqual(2);
   });
 
   it('déplace un bâtiment de son village, pas celui d’un autre', async () => {
@@ -190,7 +248,7 @@ describe('serveur de partie', () => {
     await until(() => sam.received.some((m) => m.type === 'harvested' && m.player === id));
     // Limité à 3 : seuls 3 des 4 épis rentrent.
     const harvest = sam.received.find((m) => m.type === 'harvested');
-    expect(harvest).toMatchObject({ amount: 3, stocks: [[3, { wood: 0, wheat: 3, potato: 0 }]] });
+    expect(harvest).toMatchObject({ amount: 3, stocks: [[3, expect.objectContaining({ wood: 0, wheat: 3 })]] });
     expect(sam.received.filter((m) => m.type === 'harvested')).toHaveLength(1);
     expect(sam.received.filter((m) => m.type === 'limited')).toHaveLength(1);
     expect(sam.received.some((m) => m.type === 'erase')).toBe(false);
@@ -221,20 +279,25 @@ describe('serveur de partie', () => {
     expect(arrivals().at(-1)).toMatchObject({ id: house.id, jobs: ['idle', 'idle'] });
 
     // Toute la place au bois (50), puis bûcheron : il remplit l'entrepôt jusqu'à 50.
-    for (const item of ['wheat', 'potato'] as const) send({ type: 'limit', id: storage.id, item, value: 0 });
+    for (const item of ['wheat', 'potato', 'flour', 'wool'] as const) send({ type: 'limit', id: storage.id, item, value: 0 });
     send({ type: 'limit', id: storage.id, item: 'wood', value: 50 });
     // Sans métier, un habitant ne fait rien.
+    const jobs = () => lea.received.flatMap((m) => (m.type === 'workforce' ? m.houses.filter((h) => h.id === house.id).map((h) => h.jobs) : [])).at(-1) ?? [];
     const cut = (tree: number) => {
-      send({ type: 'work', id: house.id, resident: 0, action: 'fell', target: tree });
-      send({ type: 'work', id: house.id, resident: 0, action: 'deliver', target: storage.id });
+      const resident = Math.max(0, jobs().indexOf('lumberjack'));
+      send({ type: 'work', id: house.id, resident, action: 'fell', target: tree });
+      send({ type: 'work', id: house.id, resident, action: 'deliver', target: storage.id });
     };
     cut(100);
-    send({ type: 'job', id: house.id, resident: 0, job: 'lumberjack' });
+    send({ type: 'quota', job: 'lumberjack', count: 1 });
+    await until(() => jobs().includes('lumberjack'));
+    expect(jobs().filter((job) => job !== 'idle')).toHaveLength(1);
     for (let tree = 101; tree <= 118; tree++) cut(tree);
     await until(() => stocks().length === 18);
     expect(stocks().at(-1)).toBe(50);
 
-    send({ type: 'job', id: house.id, resident: 1, job: 'storekeeper' });
+    send({ type: 'quota', job: 'storekeeper', count: 1 });
+    await until(() => jobs().includes('storekeeper') && jobs().includes('lumberjack'));
     send({ type: 'limit', id: storage.id, item: 'wood', value: 100 });
     cut(119);
     await until(() => stocks().at(-1) === 53);
@@ -258,6 +321,68 @@ describe('serveur de partie', () => {
       { satisfaction: 50, missed: 1, dead: false },
       { satisfaction: 50, missed: 1, dead: false },
     ]);
+  });
+
+  it('désigne un gardien des animaux, relaie ses animaux et transmet les coups de hache', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const ana = await join('Ana');
+    const ben = await join('Ben');
+    const anaId = ana.connection.welcome.id;
+    expect(ana.connection.welcome.keeper).toBe(anaId);
+    expect(ben.connection.welcome.keeper).toBe(anaId);
+
+    const wolf = { id: 5, kind: 'wolf' as const, x: 1, z: 0, heading: 0, hp: 8, wool: 0, mood: 'rest' as const };
+    ana.connection.send({ type: 'animals', animals: [wolf], hp: [[anaId, 20]], revived: [] });
+    await until(() => ben.received.some((m) => m.type === 'animals' && m.animals.length === 1));
+    // Seul le gardien décide des animaux.
+    ben.connection.send({ type: 'animals', animals: [], hp: [], revived: [] });
+    ben.connection.send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    ben.connection.send({ type: 'strike', id: 5 });
+    await until(() => ana.received.some((m) => m.type === 'strike' && m.id === 5 && m.player === ben.connection.welcome.id));
+    expect(ana.received.some((m) => m.type === 'animals')).toBe(false);
+    // Trop loin du loup : le coup n'arrive pas.
+    ben.connection.send({ type: 'state', x: 50, z: 50, heading: 0, walking: false });
+    ben.connection.send({ type: 'strike', id: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(ana.received.filter((m) => m.type === 'strike')).toHaveLength(1);
+
+    // Un arrivant tardif voit les animaux connus.
+    const cy = await join('Cy');
+    expect(cy.connection.welcome.animals).toHaveLength(1);
+    expect(cy.connection.welcome.keeper).toBe(anaId);
+  });
+
+  it('range la laine d’un mouton tondu dans les entrepôts, une seule fois', async () => {
+    await server.close();
+    server = await startServer({ seed: 42, root: '.', port: 0 });
+    const lia = await join('Lia');
+    const id = lia.connection.welcome.id;
+    const send = lia.connection.send;
+    send({ type: 'state', x: 0, z: 0, heading: 0, walking: false });
+    send({ type: 'build', kind: 'townhall', points: [[0, 0], [0, -1]] });
+    for (const tree of [20, 21]) {
+      send({ type: 'fell', tree, x: 1, z: 0 });
+      send({ type: 'take', tree, x: 1, z: 0 });
+    }
+    send({ type: 'build', kind: 'storage', points: [[6, 0], [6, -1]] });
+    await until(() => lia.received.filter((m) => m.type === 'built').length === 2);
+    const sheep = { id: 7, kind: 'sheep' as const, x: 1, z: 0, heading: 0, hp: 4, wool: 1, mood: 'rest' as const };
+    const young = { ...sheep, id: 8, wool: 0.4 };
+    send({ type: 'animals', animals: [sheep, young], hp: [[id, 20]], revived: [] });
+    // Le serveur ne connaît pas encore la laine : attendre qu'il ait reçu la liste.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    send({ type: 'shear', id: 8 }); // pas prête
+    send({ type: 'shear', id: 7 });
+    await until(() => lia.received.some((m) => m.type === 'sheared'));
+    const shorn = lia.received.filter((m) => m.type === 'sheared');
+    expect(shorn).toHaveLength(1);
+    expect(shorn[0]).toMatchObject({ id: 7, player: id, amount: 2 });
+    // Le gardien n'a pas encore vu : sa liste montre encore la laine, le serveur la corrige.
+    send({ type: 'animals', animals: [sheep, young], hp: [], revived: [] });
+    send({ type: 'shear', id: 7 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lia.received.filter((m) => m.type === 'sheared')).toHaveLength(1);
   });
 
   it('laisse refuser une demande de coop', async () => {

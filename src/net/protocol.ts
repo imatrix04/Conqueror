@@ -6,10 +6,12 @@ import type { Crop } from '../game/farming';
 import type { Item, Stock } from '../game/stock';
 import type { Job } from '../game/jobs';
 import type { Needs } from '../game/needs';
+import type { Quotas, WorkJob } from '../game/workforce';
+import type { AnimalState } from '../game/animals';
 import type { ResidentState } from '../village';
 
 /** Doit rester égal à PROTOCOL dans electron/server.cjs. */
-export const PROTOCOL = 13;
+export const PROTOCOL = 16;
 export const DEFAULT_PORT = 7777;
 export const MAX_NAME = 16;
 
@@ -39,6 +41,11 @@ export interface Welcome {
   taken: number[];
   /** Arbres dont la souche a été arrachée : ils ne repousseront pas. */
   uprooted: number[];
+  /** Métiers voulus par chaque village (numéro du village, quotas). */
+  quotas: [team: number, quotas: Quotas][];
+  /** Le joueur dont le poste fait vivre les animaux, et ce qu'on sait d'eux. */
+  keeper: number;
+  animals: AnimalState[];
 }
 
 export type ServerMessage =
@@ -57,7 +64,10 @@ export type ServerMessage =
   | { type: 'stored'; id: number; stock: Stock; player: number; carried: number }
   /** Un joueur a changé la limite d'un objet dans un entrepôt. */
   | { type: 'limited'; id: number; limits: Stock }
-  | { type: 'job'; id: number; resident: number; job: Job }
+  /** Le contenu de ces entrepôts a changé (le moulin a moulu). */
+  | { type: 'stocks'; stocks: [id: number, stock: Stock][] }
+  /** Les métiers ont été redistribués : tous les quotas, et les maisons dont les métiers changent. */
+  | { type: 'workforce'; quotas: [team: number, quotas: Quotas][]; houses: { id: number; jobs: Job[] }[] }
   /** Un nouvel habitant s'installe : l'état de toute la maison. */
   | { type: 'arrival'; id: number; needs: Needs[]; jobs: Job[] }
   | { type: 'residents'; states: ResidentState[] }
@@ -70,6 +80,14 @@ export type ServerMessage =
   | { type: 'coop-request'; from: number }
   | { type: 'coop-refused'; by: number }
   | { type: 'moved'; id: number; points: RoadPoint[] }
+  /** Un nouveau gardien des animaux : `animals` vaut `null` s'il faut en créer. */
+  | { type: 'keeper'; id: number; animals: AnimalState[] | null }
+  /** Les animaux, vus par leur gardien, et les points de vie des joueurs. */
+  | { type: 'animals'; animals: AnimalState[]; hp: [player: number, hp: number][]; revived: number[] }
+  /** Un joueur frappe un loup : ne concerne que le gardien. */
+  | { type: 'strike'; id: number; player: number }
+  /** Un mouton a été tondu : la laine est entrée dans les entrepôts du joueur. */
+  | { type: 'sheared'; id: number; player: number; amount: number; stocks: [id: number, stock: Stock][] }
   | { type: 'error'; message: string };
 
 export type ClientMessage =
@@ -83,7 +101,8 @@ export type ClientMessage =
   | { type: 'store'; id: number }
   /** Fixe la limite d'un objet dans un entrepôt. */
   | { type: 'limit'; id: number; item: Item; value: number }
-  | { type: 'job'; id: number; resident: number; job: Job }
+  /** Nombre d'habitants voulus pour un métier. */
+  | { type: 'quota'; job: WorkJob; count: number }
   /** Ce qu'un de nos habitants vient de faire. `target` : arbre, entrepôt ou champ. */
   | { type: 'work'; id: number; resident: number; action: 'fell' | 'deliver' | 'sow' | 'harvest'; target: number; crop?: Crop }
   | { type: 'residents'; states: ResidentState[] }
@@ -93,4 +112,8 @@ export type ClientMessage =
   | { type: 'coop-answer'; from: number; accept: boolean }
   | { type: 'coop-leave' }
   | { type: 'move'; id: number; points: RoadPoint[] }
-  | { type: 'erase'; id: number };
+  | { type: 'erase'; id: number }
+  /** Du gardien des animaux. */
+  | { type: 'animals'; animals: AnimalState[]; hp: [player: number, hp: number][]; revived: number[] }
+  | { type: 'strike'; id: number }
+  | { type: 'shear'; id: number };

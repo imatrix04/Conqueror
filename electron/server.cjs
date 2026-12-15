@@ -7,21 +7,50 @@ const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
 /** À changer quand les messages ou la génération du monde changent : voir src/net/protocol.ts. */
-const PROTOCOL = 13;
+const PROTOCOL = 16;
 const DEFAULT_PORT = 7777;
 const MAX_PLAYERS = 12;
 const MAX_NAME = 16;
 const MAX_CONSTRUCTIONS = 400;
 /** Doit suivre BUILD_RANGE (src/game/constructions.ts), avec une marge pour le décalage réseau. */
 const REACH = 14 + 3;
-const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house'];
+const KINDS = ['road', 'fence', 'storage', 'townhall', 'field', 'house', 'lamp', 'mill', 'pasture'];
 const HOUSE_COST = 8;
+const LAMP_COST = 1;
+const MILL_COST = 12;
+const PASTURE_COST = 5;
+/** Doivent suivre src/game/animals.ts. */
+const AXE_REACH = 2.8;
+const SHEAR_REACH = 2.8;
+const WOOL_YIELD = 2;
+/** Un moulin tenu par un meunier transforme MILL_WHEAT de blé en MILL_FLOUR de farine toutes les MILL_SECONDS. */
+const MILL_SECONDS = 20;
+const MILL_WHEAT = 2;
+const MILL_FLOUR = 1;
 /** Doivent suivre src/game/jobs.ts et src/game/stock.ts. */
-const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper'];
-const ITEMS = ['wood', 'wheat', 'potato'];
+const JOBS = ['idle', 'farmer', 'lumberjack', 'storekeeper', 'miller'];
+/** Doivent suivre src/game/workforce.ts et src/game/people.ts. */
+const WORK_JOBS = ['farmer', 'lumberjack', 'storekeeper', 'miller'];
+const MAX_QUOTA = 50;
+const noise = (a, b) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
+const skillOf = (seed, house, resident, job) => noise(((seed % 977) + house * 13) * 5 + resident, 20 + WORK_JOBS.indexOf(job));
+/** Les plus doués d'abord, comme assignJobs (src/game/workforce.ts). */
+function assignJobs(candidates, quotas) {
+  const result = new Map(candidates.map((c) => [c.key, 'idle']));
+  const left = { ...quotas };
+  const pairs = candidates.flatMap((c) => WORK_JOBS.map((job, order) => ({ key: c.key, job, order, skill: c.skills[job] })));
+  pairs.sort((a, b) => b.skill - a.skill || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.order - b.order);
+  for (const { key, job } of pairs) {
+    if (!(left[job] > 0) || result.get(key) !== 'idle') continue;
+    result.set(key, job);
+    left[job]--;
+  }
+  return result;
+}
+const ITEMS = ['wood', 'wheat', 'potato', 'flour', 'wool'];
 const STORAGE_CAPACITY = 50;
 const KEPT_CAPACITY = 100;
-const DEFAULT_LIMITS = { wood: 20, wheat: 15, potato: 15 };
+const DEFAULT_LIMITS = { wood: 18, wheat: 10, potato: 10, flour: 6, wool: 6 };
 /** Doivent suivre src/game/needs.ts. */
 const MEAL_SECONDS = 200;
 /** Doivent suivre src/game/house.ts. */
@@ -139,7 +168,7 @@ function localAddresses() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS, arrivalSeconds = ARRIVAL_SECONDS }) {
+function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_SECONDS, growthScale = 1, mealSeconds = MEAL_SECONDS, arrivalSeconds = ARRIVAL_SECONDS, millSeconds = MILL_SECONDS }) {
   const server = http.createServer(serveFiles(path.resolve(root)));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192 });
   /** socket -> joueur, pour ceux qui ont donné leur nom. */
@@ -176,18 +205,74 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
   };
 
   const allies = (a, b) => a === b || partners.get(a) === b;
+  /** Métiers voulus par chaque village (clé : le plus petit numéro de joueur du village). */
+  const quotas = new Map();
+  const teamOf = (owner) => Math.min(owner, partners.get(owner) ?? owner);
+  const quotasOf = (team) => quotas.get(team) ?? { farmer: 0, lumberjack: 0, storekeeper: 0, miller: 0 };
+  /**
+   * Redistribue les métiers de tous les villages. Diffuse ce qui a changé, ou tout
+   * si `force` (quotas modifiés).
+   */
+  const reassign = (force = false) => {
+    const teams = new Map();
+    for (const house of constructions.values()) {
+      if (house.kind !== 'house') continue;
+      const team = teamOf(house.owner);
+      teams.set(team, [...(teams.get(team) ?? []), house]);
+    }
+    const changed = [];
+    for (const [team, houses] of teams) {
+      const candidates = houses.flatMap((house) =>
+        house.needs
+          .map((needs, resident) => ({ needs, resident }))
+          .filter(({ needs }) => !needs.dead)
+          .map(({ resident }) => ({
+            key: `${house.id}-${resident}`,
+            skills: Object.fromEntries(WORK_JOBS.map((job) => [job, skillOf(seed, house.id, resident, job)])),
+          })),
+      );
+      const jobs = assignJobs(candidates, quotasOf(team));
+      for (const house of houses) {
+        const next = house.needs.map((_, i) => jobs.get(`${house.id}-${i}`) ?? 'idle');
+        if (next.every((job, i) => job === house.jobs[i])) continue;
+        next.forEach((job, i) => job !== house.jobs[i] && loads.delete(`${house.id}-${i}`));
+        house.jobs = next;
+        changed.push({ id: house.id, jobs: next });
+      }
+    }
+    if (changed.length > 0 || force) broadcast({ type: 'workforce', quotas: [...quotas], houses: changed });
+  };
   const pairs = () => [...partners].filter(([a, b]) => a < b);
   const socketOf = (id) => [...players].find(([, p]) => p.id === id)?.[0];
   /** Bois porté par les bûcherons : "maison-habitant" -> quantité. */
   const loads = new Map();
 
-  /** Place libre pour un objet dans un entrepôt : sous sa limite, et dans la place de l'entrepôt (agrandie par un magasinier). */
-  const capacityOf = (storage) => {
-    const ours = [...constructions.values()].filter((c) => allies(storage.owner, c.owner));
-    const ids = ours.filter((c) => c.kind === 'storage').map((c) => c.id).sort((a, b) => a - b);
-    const keepers = ours.flatMap((c) => c.jobs ?? []).filter((job) => job === 'storekeeper').length;
-    return ids.indexOf(storage.id) < keepers ? KEPT_CAPACITY : STORAGE_CAPACITY;
+  /**
+   * Le gardien des animaux est le joueur au plus petit numéro : son poste fait tourner
+   * la simulation (il connaît les arbres, l'eau…), le serveur relaie et tient la laine.
+   */
+  let keeper = null;
+  /** Dernière liste d'animaux reçue du gardien. */
+  let animalList = [];
+  /** Moutons tondus depuis peu : le gardien n'a pas encore vu leur laine disparaître. */
+  const sheared = new Map();
+  const elect = (except) => {
+    const ids = [...players.values()].map((p) => p.id);
+    const next = ids.length > 0 ? Math.min(...ids) : null;
+    if (next === keeper) return;
+    keeper = next;
+    if (next !== null) broadcast({ type: 'keeper', id: next, animals: animalList.length > 0 ? animalList : null }, except);
   };
+
+  /** Place libre pour un objet dans un entrepôt : sous sa limite, et dans la place de l'entrepôt (agrandie par un magasinier). */
+  /** Vrai si assez d'habitants du village ont ce métier pour tenir ce bâtiment (dans l'ordre de construction). */
+  const isStaffed = (building, kind, job) => {
+    const ours = [...constructions.values()].filter((c) => allies(building.owner, c.owner));
+    const ids = ours.filter((c) => c.kind === kind).map((c) => c.id).sort((a, b) => a - b);
+    const workers = ours.flatMap((c) => c.jobs ?? []).filter((j) => j === job).length;
+    return ids.indexOf(building.id) < workers;
+  };
+  const capacityOf = (storage) => (isStaffed(storage, 'storage', 'storekeeper') ? KEPT_CAPACITY : STORAGE_CAPACITY);
   const roomIn = (storage, item) => {
     const capacity = capacityOf(storage);
     const total = ITEMS.reduce((sum, i) => sum + storage.stock[i], 0);
@@ -276,7 +361,8 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const joined = { id: known.get(name) ?? nextId++, name, state: null };
       known.set(name, joined.id);
       players.set(socket, joined);
-      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), felled: [...felled], taken: [...taken], uprooted: [...uprooted], coop: pairs() });
+      elect(socket);
+      send(socket, { type: 'welcome', id: joined.id, name: joined.name, seed, players: others, constructions: snapshot(), felled: [...felled], taken: [...taken], uprooted: [...uprooted], coop: pairs(), quotas: [...quotas], keeper, animals: animalList });
       broadcast({ type: 'join', player: joined }, socket);
     } else if (message?.type === 'state' && player) {
       const { x, z, heading, walking } = message;
@@ -286,6 +372,8 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
     } else if (message?.type === 'build' && player) {
       const { kind, points } = message;
       if (constructions.size >= MAX_CONSTRUCTIONS || !KINDS.includes(kind) || !validRoad(points)) return;
+      // Un lampadaire n'a que son pied et son point d'appui.
+      if (kind === 'lamp' && points.length !== 2) return;
       if (!points.every((point) => reaches(player, point))) return;
       // Un hôtel de ville par joueur ; le reste sur son terrain ou celui du partenaire.
       const halls = [...constructions.values()].filter((c) => c.kind === 'townhall');
@@ -297,9 +385,9 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
         const ours = halls.filter((h) => allies(player.id, h.owner));
         if (!points.every((point) => ours.some((h) => near(h, point, TERRITORY_RADIUS + 0.5)))) return;
       }
-      if (kind === 'fence' || kind === 'storage' || kind === 'house') {
+      if (kind === 'fence' || kind === 'storage' || kind === 'house' || kind === 'lamp' || kind === 'mill' || kind === 'pasture') {
         // Payée avec le bois porté, puis avec les entrepôts.
-        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : STORAGE_COST;
+        const cost = kind === 'fence' ? fenceCost(points) : kind === 'house' ? HOUSE_COST : kind === 'lamp' ? LAMP_COST : kind === 'mill' ? MILL_COST : kind === 'pasture' ? PASTURE_COST : STORAGE_COST;
         const load = carried.get(player.id) ?? 0;
         if (cost > countOf(player.id, 'wood') + load) return;
         const stocks = [...withdraw(player.id, 'wood', Math.max(0, cost - load))];
@@ -308,7 +396,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       }
       const construction = { id: nextConstructionId++, kind, points, owner: player.id };
       if (kind === 'storage') {
-        construction.stock = { wood: 0, wheat: 0, potato: 0 };
+        construction.stock = { wood: 0, wheat: 0, potato: 0, flour: 0, wool: 0 };
         construction.limits = { ...DEFAULT_LIMITS };
       }
       if (kind === 'house') {
@@ -368,14 +456,33 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       const [[x, z]] = target.points;
       if (Math.hypot(x - player.state.x, z - player.state.z) > FARM_REACH) return;
       farm(target, message.type, message.crop, player.id);
-    } else if (message?.type === 'job' && player) {
-      const house = constructions.get(message.id);
-      const { resident, job } = message;
-      if (house?.kind !== 'house' || house.owner !== player.id || !JOBS.includes(job)) return;
-      if (!house.needs[resident] || house.needs[resident].dead) return;
-      house.jobs[resident] = job;
-      loads.delete(`${house.id}-${resident}`);
-      broadcast({ type: 'job', id: house.id, resident, job });
+    } else if (message?.type === 'animals' && player) {
+      if (player.id !== keeper || !Array.isArray(message.animals) || message.animals.length > 80) return;
+      const now = Date.now();
+      animalList = message.animals.map((a) => (now - (sheared.get(a.id) ?? 0) < 2500 ? { ...a, wool: 0 } : a));
+      broadcast({ type: 'animals', animals: animalList, hp: Array.isArray(message.hp) ? message.hp.slice(0, 16) : [], revived: Array.isArray(message.revived) ? message.revived.slice(0, 16) : [] }, socket);
+    } else if (message?.type === 'strike' && player) {
+      const wolf = animalList.find((a) => a.id === message.id && a.kind === 'wolf');
+      if (!wolf || !player.state || Math.hypot(wolf.x - player.state.x, wolf.z - player.state.z) > AXE_REACH + 2.5) return;
+      const target = socketOf(keeper);
+      if (target && target !== socket) send(target, { type: 'strike', id: wolf.id, player: player.id });
+    } else if (message?.type === 'shear' && player) {
+      const sheep = animalList.find((a) => a.id === message.id && a.kind === 'sheep');
+      if (!sheep || !(sheep.wool >= 0.99) || !player.state) return;
+      if (Math.hypot(sheep.x - player.state.x, sheep.z - player.state.z) > SHEAR_REACH + 2) return;
+      // Sans place dans les entrepôts, le mouton garde sa laine.
+      const { stored, stocks } = deposit(player.id, 'wool', WOOL_YIELD);
+      if (stored === 0) return;
+      sheep.wool = 0;
+      sheared.set(sheep.id, Date.now());
+      broadcast({ type: 'sheared', id: sheep.id, player: player.id, amount: stored, stocks });
+    } else if (message?.type === 'quota' && player) {
+      // Tout le village décide, pas seulement le propriétaire des maisons.
+      const { job, count } = message;
+      if (!WORK_JOBS.includes(job) || !Number.isInteger(count) || count < 0 || count > MAX_QUOTA) return;
+      const team = teamOf(player.id);
+      quotas.set(team, { ...quotasOf(team), [job]: count });
+      reassign(true);
     } else if (message?.type === 'work' && player) {
       // Un habitant n'agit que pour son métier, et dans les environs de sa maison.
       const house = constructions.get(message.id);
@@ -428,12 +535,14 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       partners.set(player.id, from);
       partners.set(from, player.id);
       broadcast({ type: 'coop', pairs: pairs() });
+      reassign(true);
     } else if (message?.type === 'coop-leave' && player) {
       const partner = partners.get(player.id);
       if (partner === undefined) return;
       partners.delete(player.id);
       partners.delete(partner);
       broadcast({ type: 'coop', pairs: pairs() });
+      reassign(true);
     } else if (message?.type === 'move' && player) {
       const target = constructions.get(message.id);
       const { points } = message;
@@ -479,6 +588,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       }
       constructions.delete(message.id);
       broadcast({ type: 'erase', id: message.id });
+      if (target.kind === 'house') reassign();
     }
   }
 
@@ -494,6 +604,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       requests.delete(player.id);
       for (const asked of requests.values()) asked.delete(player.id);
       broadcast({ type: 'leave', id: player.id });
+      elect();
     });
   });
 
@@ -520,10 +631,28 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       houses: houses.map(({ id, needs, jobs }) => ({ id, needs, jobs })),
       stocks: [...touched],
     });
+    // Les morts laissent des postes à pourvoir.
+    reassign();
   }, mealSeconds * 1000);
 
   /** Les habitants s'installent au hasard, un à la fois, dans les maisons des joueurs présents. */
   const arrivalTick = Math.min(2, arrivalSeconds);
+  /** Les moulins tenus par un meunier (village présent) moulent du blé en farine. */
+  const grinding = setInterval(() => {
+    const present = new Set([...players.values()].map((p) => p.id));
+    const touched = new Map();
+    for (const mill of constructions.values()) {
+      if (mill.kind !== 'mill' || !present.has(mill.owner) || !isStaffed(mill, 'mill', 'miller')) continue;
+      if (countOf(mill.owner, 'wheat') < MILL_WHEAT) continue;
+      // Pas de place pour la farine : le blé reste intact.
+      const { stored, stocks } = deposit(mill.owner, 'flour', MILL_FLOUR);
+      if (stored === 0) continue;
+      for (const [id, stock] of stocks) touched.set(id, stock);
+      withdraw(mill.owner, 'wheat', MILL_WHEAT, touched);
+    }
+    if (touched.size > 0) broadcast({ type: 'stocks', stocks: [...touched] });
+  }, millSeconds * 1000);
+
   const arrivals = setInterval(() => {
     const present = new Set([...players.values()].map((p) => p.id));
     for (const house of constructions.values()) {
@@ -532,6 +661,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       house.jobs.push('idle');
       house.needs.push({ satisfaction: START_SATISFACTION, missed: 0, dead: false });
       broadcast({ type: 'arrival', id: house.id, needs: house.needs, jobs: house.jobs });
+      reassign();
     }
   }, arrivalTick * 1000);
 
@@ -551,6 +681,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       clearInterval(heartbeat);
       clearInterval(meals);
       clearInterval(arrivals);
+      clearInterval(grinding);
       for (const timer of regrowing.values()) clearTimeout(timer);
       for (const socket of sockets.clients) socket.terminate();
       server.close(() => resolve());
@@ -562,6 +693,7 @@ function startServer({ seed, root, port = DEFAULT_PORT, regrowSeconds = REGROW_S
       clearInterval(heartbeat);
       clearInterval(meals);
       clearInterval(arrivals);
+      clearInterval(grinding);
       reject(error);
     });
     server.listen(port, '0.0.0.0', () => resolve({ port: server.address().port, close }));

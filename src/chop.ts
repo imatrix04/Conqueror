@@ -11,6 +11,7 @@ import type { Terrain } from './game/terrain';
 import type { Tree } from './game/trees';
 import { CARRY_MAX, CHOP_REACH, HITS_TO_FELL, HITS_TO_UPROOT, LOGS_PER_TREE, pileCenter, WOOD_PER_STUMP } from './game/wood';
 import { rayCylinder } from './render/picking';
+import { AXE_REACH, SHEAR_REACH, type AnimalKind } from './game/animals';
 
 /** Durée d'un coup de hache, et moment où la lame touche. */
 const SWING = 0.55;
@@ -35,8 +36,16 @@ interface ActionOptions {
   player(): { x: number; z: number };
   /** Faux quand la souris sert à autre chose (menu construction ouvert). */
   enabled(): boolean;
-  /** Le personnage se tourne vers l'arbre et lève sa hache. */
-  swing(tree: Tree): void;
+  /** Le personnage se tourne vers l'arbre (ou l'animal) et lève sa hache. */
+  swing(at: { x: number; z: number }): void;
+  /** Le personnage se tourne vers un mouton à tondre. */
+  face(at: { x: number; z: number }): void;
+  /** Les animaux, là où on les voit. */
+  animals(): readonly { id: number; kind: AnimalKind; x: number; z: number; wool: number }[];
+  /** Un coup de hache sur un loup. */
+  strike(id: number): void;
+  /** Tond un mouton ; renvoie le message à afficher. */
+  shear(id: number): string | null;
   shake(index: number): void;
   fell(index: number): void;
   take(index: number): void;
@@ -53,7 +62,7 @@ export interface Actions {
 }
 
 interface Target {
-  kind: 'tree' | 'stump' | 'logs' | 'storage' | 'field' | 'house';
+  kind: 'tree' | 'stump' | 'logs' | 'storage' | 'field' | 'house' | 'wolf' | 'sheep';
   /** Numéro d'arbre, ou identifiant d'entrepôt ou de champ. */
   key: number;
   inReach: boolean;
@@ -63,7 +72,7 @@ interface Target {
 export function createActions(options: ActionOptions): Actions {
   const { scene, camera, canvas, terrain, trees, standing, hasLogs, storages, carried, player, enabled } = options;
   const { hasStump, uproot, fields, farm } = options;
-  const { swing, shake, fell, take, openStorage, houses, openHouse } = options;
+  const { swing, face, shake, fell, take, openStorage, houses, openHouse, animals, strike, shear } = options;
   const message = document.querySelector<HTMLElement>('#message')!;
   let messageTime = 0;
   const say = (text: string) => {
@@ -76,7 +85,7 @@ export function createActions(options: ActionOptions): Actions {
   let mouse = { x: 0, y: 0 };
   let holding = false;
   let cooldown = 0;
-  let impact: { kind: 'tree' | 'stump'; index: number; time: number } | null = null;
+  let impact: { kind: 'tree' | 'stump' | 'wolf'; index: number; time: number } | null = null;
   const stumpHits = new Map<number, number>();
 
   /** Ce qui est sous la souris : d'abord ce qui est à portée, puis le plus proche. */
@@ -112,6 +121,11 @@ export function createActions(options: ActionOptions): Actions {
       const area = footprint(points, 'field');
       consider('field', id, area.x, area.z, 2, 0.5, distanceToFootprint(area, from.x, from.z) <= FARM_REACH);
     }
+    for (const animal of animals()) {
+      const wolf = animal.kind === 'wolf';
+      const reach = Math.hypot(animal.x - from.x, animal.z - from.z) <= (wolf ? AXE_REACH : SHEAR_REACH);
+      consider(animal.kind, animal.id, animal.x, animal.z, wolf ? 0.65 : 0.6, wolf ? 1 : 0.9, reach);
+    }
     trees.forEach((tree, index) => {
       const near = Math.hypot(tree.x - from.x, tree.z - from.z);
       if (standing(index)) consider('tree', index, tree.x, tree.z, tree.scale * 1.2, tree.scale * 7, near <= CHOP_REACH);
@@ -132,6 +146,24 @@ export function createActions(options: ActionOptions): Actions {
     if (!target) return;
     if (!target.inReach) {
       holding = false;
+      return;
+    }
+    if (target.kind === 'wolf') {
+      // Comme un arbre : le clic maintenu enchaîne les coups.
+      const wolf = animals().find((a) => a.id === target.key);
+      if (!wolf) return;
+      cooldown = SWING;
+      impact = { kind: 'wolf', index: target.key, time: IMPACT };
+      swing(wolf);
+      return;
+    }
+    if (target.kind === 'sheep') {
+      holding = false;
+      const sheep = animals().find((a) => a.id === target.key);
+      if (!sheep) return;
+      face(sheep);
+      const text = shear(target.key);
+      if (text) say(text);
       return;
     }
     if (target.kind === 'tree' || target.kind === 'stump') {
@@ -179,6 +211,12 @@ export function createActions(options: ActionOptions): Actions {
       if (impact && (impact.time -= dt) <= 0) {
         const { kind, index } = impact;
         impact = null;
+        if (kind === 'wolf') {
+          // Le loup a pu s'écarter entre-temps.
+          const wolf = animals().find((a) => a.id === index);
+          const at = player();
+          if (wolf && Math.hypot(wolf.x - at.x, wolf.z - at.z) <= AXE_REACH + 0.4) strike(index);
+        }
         if (kind === 'stump' && hasStump(index)) {
           const count = (stumpHits.get(index) ?? 0) + 1;
           stumpHits.set(index, count);

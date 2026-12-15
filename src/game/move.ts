@@ -70,7 +70,7 @@ export function moveProblem(target: Construction, points: RoadPoint[], context: 
   const roads = rest.filter((c) => c.kind === 'road');
   const obstacle = storageObstacle(points, trees, rivers, roads, fences, buildings, target.kind);
   if (obstacle) return obstacle;
-  if (target.kind !== 'field' && distanceToFootprint(area, player.x, player.z) < 0.5) return 'tu es sur l’emplacement';
+  if (target.kind !== 'field' && target.kind !== 'pasture' && distanceToFootprint(area, player.x, player.z) < 0.5) return 'tu es sur l’emplacement';
 
   if (target.kind === 'townhall') {
     // Rien de ce qui dépendait de cet hôtel de ville ne doit se retrouver hors terrain.

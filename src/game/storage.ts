@@ -12,10 +12,17 @@ export const STORAGE_DEPTH = 3;
 export const TOWNHALL_WIDTH = 6;
 export const TOWNHALL_DEPTH = 5;
 export const FIELD_SIZE = 4;
+/** Un pré : assez grand pour une petite troupe de moutons. */
+export const PASTURE_WIDTH = 10;
+export const PASTURE_DEPTH = 8;
+export const MILL_SIZE = 6;
 
 /** Vrai pour ce qui occupe un rectangle de terrain. */
 export const isPlot = ({ kind }: { kind?: Kind }) =>
-  kind === 'storage' || kind === 'townhall' || kind === 'field' || kind === 'house';
+  kind === 'storage' || kind === 'townhall' || kind === 'field' || kind === 'house' || kind === 'mill' || kind === 'pasture';
+
+/** Vrai pour ce qui barre le passage : les champs et les prés se traversent. */
+export const isSolid = (c: { kind?: Kind }) => isPlot(c) && c.kind !== 'field' && c.kind !== 'pasture';
 
 /** Un bâtiment posé ; sans `kind`, on le prend pour un entrepôt. */
 export type Building = { points: readonly RoadPoint[]; kind?: Kind };
@@ -60,7 +67,7 @@ export function footprint(points: readonly RoadPoint[], kind: Kind = 'storage'):
   const length = Math.hypot(px - x, pz - z) || 1;
   const [fx, fz] = [(px - x) / length, (pz - z) / length];
   const [width, depth] =
-    kind === 'townhall' ? [TOWNHALL_WIDTH, TOWNHALL_DEPTH] : kind === 'house' ? [HOUSE_WIDTH, HOUSE_DEPTH] : kind === 'field' ? [FIELD_SIZE, FIELD_SIZE] : [STORAGE_WIDTH, STORAGE_DEPTH];
+    kind === 'townhall' ? [TOWNHALL_WIDTH, TOWNHALL_DEPTH] : kind === 'house' ? [HOUSE_WIDTH, HOUSE_DEPTH] : kind === 'field' ? [FIELD_SIZE, FIELD_SIZE] : kind === 'mill' ? [MILL_SIZE, MILL_SIZE] : kind === 'pasture' ? [PASTURE_WIDTH, PASTURE_DEPTH] : [STORAGE_WIDTH, STORAGE_DEPTH];
   const [hw, hd] = [width / 2, depth / 2];
   return { x, z, fx, fz, hw, hd, hx: Math.abs(fz) * hw + Math.abs(fx) * hd, hz: Math.abs(fx) * hw + Math.abs(fz) * hd };
 }

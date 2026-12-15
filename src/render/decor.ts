@@ -11,6 +11,7 @@ import { MAP_SIZE } from '../game/core';
 import { riverDistance, RIVER_HALF_WIDTH, type River } from '../game/rivers';
 import { roadAt, type Road } from '../game/roads';
 import type { Terrain } from '../game/terrain';
+import { settings } from '../settings';
 import { applyTriangles, flatMaterial } from './lowpoly';
 
 interface Spot {
@@ -99,11 +100,14 @@ export function createDecor(
 
   const uniform = (scale: number) => new Vector3(scale, scale, scale);
 
+  // Mode patate : moitié moins d'herbe et de buissons.
+  const density = settings.lowResolution ? 0.5 : 1;
+
   // Herbe.
   const grass = hex(['#5f9a3c', '#74ad45', '#8abd4f', '#a9c653']);
   scatter(
     blades(scene, 'tuft', [0.42, 0.28, 0.4, 0.26, 0.36], 0.2, 0.06),
-    Array.from({ length: 10400 }, () => {
+    Array.from({ length: Math.round(10400 * density) }, () => {
       const [x, z] = somewhere(0.8);
       return { x, z, size: uniform(between(0.7, 1.5)), sink: 0, color: any(grass) };
     }),
@@ -127,8 +131,8 @@ export function createDecor(
     flowers.map((spot) => ({ ...spot, color: grass[0] })),
   );
 
-  // Buissons bas.
-  const leaves = hex(['#3f7d38', '#4f8c3a', '#689c3e']);
+  // Buissons : des boules de feuilles de trois tailles, isolés, en haies, ou en fourrés.
+  const leaves = hex(['#3f7d38', '#4f8c3a', '#689c3e', '#57873a', '#7aa545']);
   const bush = Mesh.MergeMeshes(
     [
       [0.42, 0, 0.2, 0],
@@ -142,13 +146,54 @@ export function createDecor(
     true,
   )!;
   bush.name = 'bush';
-  scatter(
-    bush,
-    Array.from({ length: 520 }, () => {
-      const [x, z] = somewhere(1.4);
-      return { x, z, size: uniform(between(0.6, 1.1)), sink: 0.05, color: any(leaves) };
+  const bushes: Spot[] = [];
+  const shrub = (x: number, z: number, scale: number, color: Color3) =>
+    bushes.push({ x, z, size: new Vector3(scale * between(0.9, 1.3), scale * between(0.85, 1.15), scale * between(0.9, 1.3)), sink: 0.06, color });
+  // Buissons isolés, plus gros que les touffes pour se voir de loin.
+  for (let i = 0; i < 700 * density; i++) {
+    const [x, z] = somewhere(1.4);
+    shrub(x, z, between(0.9, 1.7), any(leaves));
+  }
+  // Fourrés : un buisson au centre, d'autres plus petits autour, de la même teinte.
+  const clusters = Math.round(130 * density);
+  for (let cluster = 0; cluster < clusters; cluster++) {
+    const [px, pz] = somewhere(2);
+    const color = any(leaves);
+    shrub(px, pz, between(1.4, 2.0), color);
+    for (let i = 0; i < 2 + Math.floor(random() * 4); i++) {
+      const [x, z] = [px + between(-1.6, 1.6), pz + between(-1.6, 1.6)];
+      if (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH + 1.2) continue;
+      shrub(x, z, between(0.7, 1.3), color);
+    }
+  }
+  // Haies sauvages : une ligne de buissons serrés qui court dans le pré.
+  const hedges = Math.round(28 * density);
+  for (let hedge = 0; hedge < hedges; hedge++) {
+    const [sx, sz] = somewhere(3);
+    const angle = random() * Math.PI * 2;
+    const color = any(leaves);
+    for (let i = 0; i < 4 + Math.floor(random() * 6); i++) {
+      const [x, z] = [sx + Math.cos(angle) * i * 0.95, sz + Math.sin(angle) * i * 0.95];
+      if (riverDistance(rivers, x, z) < RIVER_HALF_WIDTH + 1.2) break;
+      shrub(x, z, between(1.0, 1.4), color);
+    }
+  }
+  scatter(bush, bushes, true);
+
+  // Baies sur quelques buissons : de petites boules rouges, bleues ou jaunes sur le dessus.
+  const berryColors = hex(['#d6453a', '#3f5fb0', '#f0c43a', '#c43a7d']);
+  const berryBush = Mesh.MergeMeshes(
+    [[0.2, 0.46, 0.2], [-0.24, 0.4, 0.1], [0.05, 0.52, -0.22], [0.3, 0.3, -0.12], [-0.12, 0.34, -0.3], [-0.3, 0.26, 0.26]].map(([x, y, z]) => {
+      const berry = CreateIcoSphere('berry', { radius: 0.06, subdivisions: 1, flat: true }, scene);
+      berry.position.set(x, y, z);
+      return berry;
     }),
     true,
+  )!;
+  berryBush.name = 'berries';
+  scatter(
+    berryBush,
+    bushes.filter((_, i) => i % 4 === 0).map((spot) => ({ ...spot, color: any(berryColors) })),
   );
 
   // Cailloux : dans les prés, et serrés le long des berges.

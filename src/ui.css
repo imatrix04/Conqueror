@@ -42,7 +42,7 @@ body:has(#build:not([hidden])) #help { display: none; }
 #build header strong { font: 700 17px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
 #build-wood { padding: 2px 10px; border-radius: 99px; background: rgba(217, 176, 120, 0.2); font-weight: 700; }
 #build header small { margin-left: auto; opacity: 0.7; }
-#build .tools { display: flex; justify-content: center; gap: 10px; }
+#build .tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 #build button { position: relative; width: 126px; display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 10px 6px 8px; color: inherit; font: inherit; background: rgba(255, 255, 255, 0.07);
   border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 12px; cursor: pointer; transition: translate 0.12s, background 0.12s; }
@@ -166,3 +166,50 @@ body:has(#build:not([hidden])) #help { display: none; }
 #storage section output { font-variant-numeric: tabular-nums; opacity: 0.85; }
 #storage input[type=range] { display: block; width: 100%; margin: 8px 0 0; accent-color: #ffd98a; }
 #storage > button { width: 100%; margin-top: 10px; }
+
+/* Page Paramètres. */
+#settings { background: rgba(20, 30, 38, 0.55); z-index: 3; }
+#settings h2 { margin: 0 0 4px; font: 700 20px 'Palatino Linotype', Georgia, serif; color: var(--gold); }
+#settings .panel { display: flex; flex-direction: column; gap: 12px; }
+#settings .option { flex-direction: row; align-items: flex-start; gap: 12px; cursor: pointer; }
+#settings .option input { width: 20px; height: 20px; padding: 0; margin: 2px 0 0; flex: none; accent-color: var(--leaf); }
+#settings .option span { display: flex; flex-direction: column; gap: 2px; }
+#settings .option small { font-weight: 400; opacity: 0.75; }
+#settings .potato { padding: 10px 12px; border-radius: 10px; background: rgba(255, 217, 138, 0.14); border: 1px solid var(--gold); }
+#settings .note { margin: 0; font-size: 12px; opacity: 0.7; }
+
+/* Page de gestion : combien d'habitants pour chaque métier. */
+#manage-open { position: fixed; z-index: 1; left: 12px; top: 66px; padding: 7px 14px; color: var(--ink); background: var(--panel);
+               border: 2px solid var(--edge); border-radius: 10px; font: 700 14px system-ui, sans-serif; cursor: pointer; }
+#manage-open kbd { margin-right: 4px; opacity: 0.7; }
+#manage { position: fixed; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 420px; max-height: 80vh; overflow: auto;
+          padding: 14px 18px; border-radius: 12px; background: rgba(20, 30, 38, 0.96); color: #fff; font: 13px system-ui, sans-serif; }
+#manage header { display: flex; justify-content: space-between; align-items: center; font-size: 16px; margin-bottom: 8px; }
+#manage button { padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; background: rgba(255, 255, 255, 0.1);
+                 color: #fff; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+#manage button:disabled { opacity: 0.35; cursor: default; }
+#manage .job { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+#manage .job b { flex: 1; font-size: 15px; }
+#manage .job output { min-width: 28px; text-align: center; font: 700 16px system-ui, sans-serif; }
+#manage .job small { min-width: 80px; opacity: 0.7; }
+#manage p { margin: 12px 0 6px; opacity: 0.8; }
+#manage ul { margin: 0; padding: 0; list-style: none; }
+#manage li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 6px 8px; margin-top: 4px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); }
+#manage li span { color: #ffd98a; font-weight: 600; }
+#manage li small { grid-column: 1 / -1; opacity: 0.65; }
+
+/* Points de vie du joueur, flash des blessures, et barre au-dessus d'un animal blessé. */
+#health { position: fixed; z-index: 1; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+          padding: 6px 14px; color: var(--ink); background: var(--panel); border: 2px solid var(--edge); border-radius: 12px;
+          font: 700 14px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+#health svg { width: 22px; height: 22px; }
+#health .gauge { display: block; width: 150px; height: 10px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); overflow: hidden; }
+#health i { display: block; height: 100%; background: #8ac24a; transition: width 0.2s; }
+#health.low i { background: #e8675a; }
+#hurt { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0;
+        background: radial-gradient(ellipse at center, rgba(200, 20, 20, 0) 40%, rgba(200, 20, 20, 0.75) 100%); }
+#down { position: fixed; z-index: 3; left: 50%; top: 40%; transform: translateX(-50%); padding: 14px 24px; border-radius: 12px; text-align: center;
+        color: #fff; background: rgba(120, 20, 20, 0.88); font: 700 18px system-ui, sans-serif; pointer-events: none; }
+.hp-bar { position: fixed; left: 0; top: 0; z-index: 1; width: 46px; height: 6px; pointer-events: none; border-radius: 3px;
+          background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(0, 0, 0, 0.7); overflow: hidden; }
+.hp-bar i { display: block; height: 100%; background: #e8675a; }

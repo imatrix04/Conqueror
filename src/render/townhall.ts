@@ -8,6 +8,8 @@ import type { RoadPoint } from '../game/roads';
 import type { Terrain } from '../game/terrain';
 import { flatMaterial } from './lowpoly';
 import { createParts } from './parts';
+import { settings } from '../settings';
+import { simpleBuilding } from './simple';
 import { thatchRoof } from './thatch';
 
 export interface TownHallLayer {
@@ -49,6 +51,22 @@ export function createTownHallLayer(scene: Scene, terrain: Terrain, shadows: Sha
     const parts = createParts(scene);
     const { box, cylinder, add } = parts;
     const attach = add;
+
+    // Mode patate : une maison commune à une dizaine de pièces.
+    if (settings.simpleBuildings) {
+      simpleBuilding(scene, parts, {
+        width: 5.2,
+        depth: 4,
+        wallBottom: 0.3,
+        eave: 2.4,
+        ridge: 4.9,
+        reach: 2.4,
+        door: { x: 0, width: 1.3, height: 1.65 },
+        paint: { base: stones[0], wall: logs[0], roof: straw[0], trim: timber, door: plank, glass: hole },
+      });
+      parts.merge(shadows, root, ghost);
+      return root;
+    }
     /** Rondin couché le long de la largeur (`x`) ou de la profondeur (`z`), coupes claires aux bouts. */
     const log = (axis: 'x' | 'z', length: number, diameter: number, material: StandardMaterial, px: number, py: number, pz: number) => {
       const turn = (mesh: Mesh) => {
